@@ -328,8 +328,8 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
     overflow:hidden;
     transition:min-height .18s ease,border-color .2s,box-shadow .2s;
 }
-.input-wrapper.is-compact{min-height:60px}
-.input-wrapper.is-compact #question-input{
+.chat-container:not(.start-mode) .input-wrapper.is-compact{min-height:60px}
+.chat-container:not(.start-mode) .input-wrapper.is-compact #question-input{
     min-height:60px;max-height:60px;height:60px;
     margin-bottom:0;padding:15px 100px 8px 210px;
     overflow:hidden;white-space:nowrap;
@@ -883,12 +883,12 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
     .option-buttons::-webkit-scrollbar{display:none}
     .option-btn{height:32px;padding:0 10px;font-size:12px;flex-shrink:0}
     #send-btn{right:10px;bottom:10px;height:32px;padding:0 14px;font-size:13px}
-    .input-wrapper.is-compact{min-height:52px}
-    .input-wrapper.is-compact #question-input{
+    .chat-container:not(.start-mode) .input-wrapper.is-compact{min-height:52px}
+    .chat-container:not(.start-mode) .input-wrapper.is-compact #question-input{
         min-height:52px;max-height:52px;height:52px;
         padding:10px 90px 4px 14px;
     }
-    .input-wrapper.is-compact #question-input::placeholder{color:transparent}
+    .chat-container:not(.start-mode) .input-wrapper.is-compact #question-input::placeholder{color:transparent}
     .modal{padding:14px}
     .modal-content{width:100%;max-width:360px;padding:20px 16px;border-radius:14px}
 }
@@ -2977,9 +2977,11 @@ function resizeQuestionInput(keepCaretVisible = false) {
 function updateCompactInputState(keepCaretVisible = false) {
     const input = byId("question-input");
     const wrapper = input?.closest(".input-wrapper");
-    if (!input || !wrapper) return;
+    const chatContainer = byId("chat-container");
+    if (!input || !wrapper || !chatContainer) return;
 
-    const compact = document.activeElement !== input && input.value.length === 0;
+    const compact = !chatContainer.classList.contains("start-mode") &&
+        document.activeElement !== input && input.value.length === 0;
     wrapper.classList.toggle("is-compact", compact);
 
     if (compact) {
