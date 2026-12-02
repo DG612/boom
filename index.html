@@ -111,11 +111,23 @@ body.sidebar-open.sidebar-push .chat-container{
     font-size:14px;padding:4px 10px;border-radius:999px;
     background:rgba(255,255,255,.16);
     color:var(--text);
+    border:0;cursor:help;max-width:min(52vw,520px);overflow:hidden;
+    white-space:nowrap;text-overflow:ellipsis;
 }
 body.light-theme .health-status{
     color:#064e3b;
     border:1px solid rgba(16,185,129,.22);
 }
+.api-health-wrap{position:relative;display:flex;align-items:center}
+.api-health-details{
+    display:none;position:absolute;right:0;top:calc(100% + 10px);z-index:500;
+    width:min(420px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--border);
+    border-radius:12px;background:var(--panel);color:var(--text);box-shadow:0 12px 30px rgba(0,0,0,.16);
+    font-size:12px;line-height:1.7;word-break:break-all;white-space:pre-line;
+}
+.api-health-wrap:hover .api-health-details,
+.api-health-wrap:focus-within .api-health-details{display:block}
+.api-health-details strong{color:var(--text-strong)}
 
 .sidebar-toggle{
     position:fixed;left:0;top:0;z-index:300;
@@ -1352,7 +1364,10 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
     <header class="chat-header">
         <span id="conversation-title">新对话</span>
         <div class="user-info">
-            <span id="health-status" class="health-status">检查服务中...</span>
+            <div class="api-health-wrap">
+                <button id="health-status" class="health-status" type="button" aria-describedby="api-health-details">检查服务中...</button>
+                <div id="api-health-details" class="api-health-details" role="status" aria-live="polite">等待首次健康检查...</div>
+            </div>
         </div>
     </header>
 
@@ -1717,15 +1732,318 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
 </div>
 
 <script>
-const BASE_URL = "https://backup.u850688.nyat.app:54767";
+/*
+ * BombGPT API configuration and client.
+ * Business code below only uses relative endpoint paths; environment URLs live here.
+ */
+const API_CONFIG = {
+    activeProfile: "production",
+    defaultTimeoutMs: 15000,
+    profiles: {
+        local: {
+            name: "本地开发",
+            backendBaseUrl: "http://127.0.0.1:8081"
+        },
+        production: {
+            name: "正式公网",
+            backendBaseUrl: "https://backup.u850688.nyat.app:51525"
+        },
+        staging: {
+            name: "测试环境",
+            backendBaseUrl: null
+        },
+        custom: {
+            name: "自定义环境",
+            backendBaseUrl: null
+        }
+    }
+};
+
+const API_SERVICES = {
+    backend: {
+        name: "BombGPT Backend",
+        profileUrlKey: "backendBaseUrl",
+        allowAuth: true,
+        authMode: "query-token"
+    }
+    // Future examples: analytics, notification, externalData.
+};
+
+class ApiError extends Error {
+    constructor(message, details = {}) {
+        super(message);
+        this.name = details.name || "ApiError";
+        Object.assign(this, details);
+    }
+}
+
+const AuthStore = (() => {
+    const PREFIX = "bombgpt.auth.v1";
+    const fields = ["token", "username", "isAdmin", "admin"];
+    const key = (profileName, field) => `${PREFIX}.${profileName}.${field}`;
+
+    function migrateLegacyProductionAuth() {
+        const marker = `${PREFIX}.legacyMigrated`;
+        if (localStorage.getItem(marker) === "true") return;
+
+        fields.forEach(field => {
+            const legacyValue = localStorage.getItem(field);
+            if (legacyValue !== null && localStorage.getItem(key("production", field)) === null) {
+                localStorage.setItem(key("production", field), legacyValue);
+            }
+            localStorage.removeItem(field);
+        });
+        localStorage.setItem(marker, "true");
+    }
+
+    function read(profileName = API_CONFIG.activeProfile) {
+        migrateLegacyProductionAuth();
+        return {
+            token: localStorage.getItem(key(profileName, "token")) || "",
+            username: localStorage.getItem(key(profileName, "username")) || "",
+            isAdmin: localStorage.getItem(key(profileName, "isAdmin")) === "true" ||
+                localStorage.getItem(key(profileName, "admin")) === "true"
+        };
+    }
+
+    function write(auth, profileName = API_CONFIG.activeProfile) {
+        localStorage.setItem(key(profileName, "token"), auth.token || "");
+        localStorage.setItem(key(profileName, "username"), auth.username || "");
+        localStorage.setItem(key(profileName, "isAdmin"), String(auth.isAdmin === true));
+        localStorage.setItem(key(profileName, "admin"), String(auth.isAdmin === true));
+    }
+
+    function clear(profileName = API_CONFIG.activeProfile) {
+        fields.forEach(field => localStorage.removeItem(key(profileName, field)));
+    }
+
+    return { read, write, clear, migrateLegacyProductionAuth };
+})();
+
+const API = (() => {
+    const requestLog = [];
+    let profileChangeHandler = null;
+
+    function normalizeBaseUrl(value) {
+        if (!value || typeof value !== "string") throw new ApiError("当前 API 环境尚未配置地址", { code: "API_PROFILE_UNCONFIGURED" });
+        let url;
+        try {
+            url = new URL(value.trim());
+        } catch (_) {
+            throw new ApiError("API 地址格式无效", { code: "API_INVALID_BASE_URL" });
+        }
+        if (!/^https?:$/.test(url.protocol)) throw new ApiError("API 地址仅支持 HTTP 或 HTTPS", { code: "API_INVALID_PROTOCOL" });
+        url.hash = "";
+        url.search = "";
+        url.pathname = url.pathname.replace(/\/+$/, "");
+        return url.toString().replace(/\/$/, "");
+    }
+
+    function getProfile(profileName = API_CONFIG.activeProfile) {
+        const profile = API_CONFIG.profiles[profileName];
+        if (!profile) throw new ApiError(`未知 API 环境：${profileName}`, { code: "API_UNKNOWN_PROFILE" });
+        return { key: profileName, ...profile };
+    }
+
+    function getService(serviceName = "backend") {
+        const definition = API_SERVICES[serviceName];
+        if (!definition) throw new ApiError(`未知 API 服务：${serviceName}`, { code: "API_UNKNOWN_SERVICE" });
+        const profile = getProfile();
+        return {
+            key: serviceName,
+            ...definition,
+            baseUrl: normalizeBaseUrl(profile[definition.profileUrlKey])
+        };
+    }
+
+    function buildUrl(path = "", params = null, serviceName = "backend") {
+        const service = getService(serviceName);
+        const base = new URL(`${service.baseUrl}/`);
+        const rawPath = String(path || "");
+        if (/^https?:\/\//i.test(rawPath)) {
+            throw new ApiError("业务请求必须使用相对路径", { code: "API_ABSOLUTE_PATH_REJECTED" });
+        }
+
+        const splitIndex = rawPath.search(/[?#]/);
+        const pathPart = (splitIndex >= 0 ? rawPath.slice(0, splitIndex) : rawPath).replace(/^\/+|\/+$/g, "");
+        const suffix = splitIndex >= 0 ? rawPath.slice(splitIndex) : "";
+        const basePath = base.pathname.replace(/^\/+|\/+$/g, "");
+        const effectivePath = basePath && (pathPart === basePath || pathPart.startsWith(`${basePath}/`))
+            ? pathPart
+            : [basePath, pathPart].filter(Boolean).join("/");
+        base.pathname = `/${effectivePath}`.replace(/\/{2,}/g, "/");
+
+        const url = new URL(`${base.toString().replace(/\/$/, "")}${suffix}`);
+        if (params) {
+            const entries = params instanceof URLSearchParams ? params.entries() : Object.entries(params);
+            for (const [name, value] of entries) {
+                if (value === undefined || value === null) continue;
+                if (Array.isArray(value)) value.forEach(item => url.searchParams.append(name, String(item)));
+                else url.searchParams.set(name, String(value));
+            }
+        }
+        return url.toString();
+    }
+
+    function verifyAuthTarget(url, service, headers, body) {
+        const bodyHasToken = (body instanceof FormData || body instanceof URLSearchParams)
+            ? body.has("token")
+            : !!(body && typeof body === "object" && Object.prototype.hasOwnProperty.call(body, "token"));
+        const hasAuth = url.searchParams.has("token") || headers.has("Authorization") || bodyHasToken;
+        if (!hasAuth) return;
+        const serviceUrl = new URL(service.baseUrl);
+        if (!service.allowAuth || url.origin !== serviceUrl.origin) {
+            throw new ApiError("已阻止向非预期 API 服务发送 Token", { code: "API_AUTH_TARGET_REJECTED" });
+        }
+    }
+
+    async function execute(path, options = {}, compatibilityMode = false) {
+        const serviceName = options.service || "backend";
+        const service = getService(serviceName);
+        const method = String(options.method || "GET").toUpperCase();
+        const url = new URL(buildUrl(path, options.params, serviceName));
+        if (options.auth === true) {
+            const auth = AuthStore.read();
+            if (auth.token && service.authMode === "query-token") url.searchParams.set("token", auth.token);
+        }
+        const headers = new Headers(options.headers || {});
+        if (!headers.has("Accept")) headers.set("Accept", "application/json");
+        let body = options.body;
+        if (Object.prototype.hasOwnProperty.call(options, "data")) body = options.data;
+        verifyAuthTarget(url, service, headers, body);
+        if (body !== undefined && body !== null && !(body instanceof FormData) &&
+            !(body instanceof URLSearchParams) && !(body instanceof Blob) &&
+            !(body instanceof ArrayBuffer) && typeof body !== "string") {
+            body = JSON.stringify(body);
+            if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+        }
+
+        const controller = new AbortController();
+        const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : API_CONFIG.defaultTimeoutMs;
+        let timedOut = false;
+        const timeoutId = timeoutMs > 0 ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, timeoutMs) : null;
+        const externalSignal = options.signal;
+        const abortFromExternal = () => controller.abort();
+        if (externalSignal) {
+            if (externalSignal.aborted) controller.abort();
+            else externalSignal.addEventListener("abort", abortFromExternal, { once: true });
+        }
+
+        const startedAt = performance.now();
+        let response;
+        try {
+            response = await fetch(url.toString(), {
+                method,
+                headers,
+                body: method === "GET" || method === "HEAD" ? undefined : body,
+                signal: controller.signal,
+                credentials: options.credentials || "omit",
+                cache: options.cache
+            });
+        } catch (cause) {
+            const durationMs = Math.round(performance.now() - startedAt);
+            if (controller.signal.aborted) {
+                throw new ApiError(timedOut ? `请求超时（${timeoutMs}ms）` : "请求已取消", {
+                    name: "AbortError", code: timedOut ? "API_TIMEOUT" : "API_ABORTED", durationMs, cause
+                });
+            }
+            throw new ApiError("网络异常或 API 服务不可达", { code: "API_NETWORK_ERROR", durationMs, cause });
+        } finally {
+            if (timeoutId) clearTimeout(timeoutId);
+            if (externalSignal) externalSignal.removeEventListener("abort", abortFromExternal);
+        }
+
+        const durationMs = Math.round(performance.now() - startedAt);
+        let parsedBody = null;
+        const contentType = response.headers.get("content-type") || "";
+        if (contentType.includes("json")) {
+            try { parsedBody = await response.clone().json(); } catch (_) { parsedBody = null; }
+        }
+        const record = {
+            time: new Date().toISOString(), profile: API_CONFIG.activeProfile, service: serviceName,
+            method, path: url.pathname, status: response.status, durationMs,
+            businessCode: parsedBody && typeof parsedBody === "object" ? parsedBody.code : undefined
+        };
+        requestLog.push(record);
+        if (requestLog.length > 100) requestLog.shift();
+        console.debug("[BombGPT API]", record);
+
+        if (!response.ok) {
+            throw new ApiError(`HTTP ${response.status} ${response.statusText}`.trim(), {
+                code: "API_HTTP_ERROR", status: response.status, statusText: response.statusText,
+                durationMs, response, data: parsedBody
+            });
+        }
+
+        Object.defineProperties(response, {
+            apiDurationMs: { value: durationMs },
+            apiData: { value: parsedBody },
+            businessCode: { value: parsedBody && typeof parsedBody === "object" ? parsedBody.code : undefined }
+        });
+        if (compatibilityMode) return response;
+
+        const responseType = options.responseType || "json";
+        if (responseType === "raw") return response;
+        if (responseType === "text") return response.text();
+        if (responseType === "blob") return response.blob();
+        if (responseType === "arrayBuffer") return response.arrayBuffer();
+        if (parsedBody !== null) return parsedBody;
+        throw new ApiError("API 返回的内容不是有效 JSON", { code: "API_INVALID_JSON", status: response.status, durationMs });
+    }
+
+    function setProfile(profileName) {
+        const nextProfile = getProfile(profileName);
+        normalizeBaseUrl(nextProfile.backendBaseUrl);
+        if (profileName === API_CONFIG.activeProfile) return getCurrentProfile();
+        API_CONFIG.activeProfile = profileName;
+        if (profileChangeHandler) profileChangeHandler(getCurrentProfile());
+        return getCurrentProfile();
+    }
+
+    function configureProfile(profileName, backendBaseUrl, name) {
+        const profile = getProfile(profileName);
+        profile.backendBaseUrl = normalizeBaseUrl(backendBaseUrl);
+        API_CONFIG.profiles[profileName].backendBaseUrl = profile.backendBaseUrl;
+        if (name) API_CONFIG.profiles[profileName].name = name;
+        if (profileName === API_CONFIG.activeProfile && profileChangeHandler) profileChangeHandler(getCurrentProfile());
+        return getProfile(profileName);
+    }
+
+    function getCurrentProfile() {
+        const profile = getProfile();
+        return { ...profile, backendBaseUrl: profile.backendBaseUrl ? normalizeBaseUrl(profile.backendBaseUrl) : null };
+    }
+
+    return {
+        buildUrl,
+        get: (path, params, options = {}) => execute(path, { ...options, method: "GET", params }),
+        post: (path, data, options = {}) => execute(path, { ...options, method: "POST", data }),
+        put: (path, data, options = {}) => execute(path, { ...options, method: "PUT", data }),
+        delete: (path, params, options = {}) => execute(path, { ...options, method: "DELETE", params }),
+        fetch: (path, options = {}) => execute(path, options, true),
+        healthCheck: (options = {}) => execute("/health", { ...options, method: "GET", service: "backend" }, true),
+        setProfile,
+        configureProfile,
+        getCurrentProfile,
+        getRequestLog: () => requestLog.map(item => ({ ...item })),
+        onProfileChange: handler => { profileChangeHandler = handler; }
+    };
+})();
+
+window.BombGPTAPI = API;
 const SIDEBAR_WIDTH = 260;
 const MIN_CHAT_WIDTH_AFTER_PUSH = 720;
 const USERNAME_REG = /^[a-zA-Z0-9_]{3,20}$/;
 
 let isRequesting = false;
-let token = localStorage.getItem("token") || "";
-let username = localStorage.getItem("username") || "";
-let isAdmin = localStorage.getItem("isAdmin") === "true" || localStorage.getItem("admin") === "true";
+AuthStore.migrateLegacyProductionAuth();
+let initialAuth = AuthStore.read();
+let token = initialAuth.token;
+let username = initialAuth.username;
+let isAdmin = initialAuth.isAdmin;
 let currentUserProfile = null;
 let conversations = [];
 let currentConversation = [];
@@ -1901,14 +2219,12 @@ function clearUserInfo() {
     username = "";
     isAdmin = false;
     currentUserProfile = null;
-    ["token", "username", "isAdmin", "admin", "deepSearchEnabled"].forEach(key => localStorage.removeItem(key));
+    AuthStore.clear();
+    localStorage.removeItem("deepSearchEnabled");
 }
 
 function saveUserInfo() {
-    localStorage.setItem("token", token);
-    localStorage.setItem("username", username);
-    localStorage.setItem("isAdmin", String(isAdmin));
-    localStorage.setItem("admin", String(isAdmin));
+    AuthStore.write({ token, username, isAdmin });
 }
 
 function initUserStatus() {
@@ -2027,7 +2343,7 @@ async function loadUserProfile(showMessage = false) {
     }
 
     try {
-        const res = await fetch(`${BASE_URL}/user/profile?token=${encodeURIComponent(token)}`);
+        const res = await API.fetch(`/user/profile?token=${encodeURIComponent(token)}`);
         if (!res.ok) throw new Error(`用户资料接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -2060,7 +2376,7 @@ async function saveProfile() {
 
         if (saveBtn) saveBtn.disabled = true;
 
-        const res = await fetch(`${BASE_URL}/user/profile/update?token=${encodeURIComponent(token)}`, {
+        const res = await API.fetch(`/user/profile/update?token=${encodeURIComponent(token)}`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -2334,7 +2650,7 @@ async function submitFeedback() {
             contact: byId("feedback-contact")?.value.trim() || null
         };
 
-        const res = await fetch(`${BASE_URL}/feedback/submit?token=${encodeURIComponent(token)}`, {
+        const res = await API.fetch(`/feedback/submit?token=${encodeURIComponent(token)}`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -2389,12 +2705,12 @@ async function loadFeedbackList(showMessage = false) {
             if (filterUsername) params.set("username", filterUsername);
             if (keyword) params.set("keyword", keyword);
 
-            url = `${BASE_URL}/admin/feedback/list?${params.toString()}`;
+            url = `/admin/feedback/list?${params.toString()}`;
         } else {
-            url = `${BASE_URL}/feedback/my?${params.toString()}`;
+            url = `/feedback/my?${params.toString()}`;
         }
 
-        const res = await fetch(url);
+        const res = await API.fetch(url);
         if (!res.ok) throw new Error(`反馈列表接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -2468,7 +2784,7 @@ async function updateFeedbackStatus(id) {
             adminNote: byId(`feedback-note-${id}`)?.value.trim() || null
         };
 
-        const res = await fetch(`${BASE_URL}/admin/feedback/update?token=${encodeURIComponent(token)}`, {
+        const res = await API.fetch(`/admin/feedback/update?token=${encodeURIComponent(token)}`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -2569,7 +2885,7 @@ async function submitContribution() {
             sourceNote: byId("contribution-source-note")?.value.trim() || null
         };
 
-        const res = await fetch(`${BASE_URL}/contribution/submit?token=${encodeURIComponent(token)}`, {
+        const res = await API.fetch(`/contribution/submit?token=${encodeURIComponent(token)}`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -2624,12 +2940,12 @@ async function loadContributionList(showMessage = false) {
             if (category) params.set("category", category);
             if (keyword) params.set("keyword", keyword);
 
-            url = `${BASE_URL}/admin/contribution/list?${params.toString()}`;
+            url = `/admin/contribution/list?${params.toString()}`;
         } else {
-            url = `${BASE_URL}/contribution/my?${params.toString()}`;
+            url = `/contribution/my?${params.toString()}`;
         }
 
-        const res = await fetch(url);
+        const res = await API.fetch(url);
         if (!res.ok) throw new Error(`贡献列表接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -2705,7 +3021,7 @@ async function reviewContribution(id) {
             adminNote: byId(`contribution-note-${id}`)?.value.trim() || null
         };
 
-        const res = await fetch(`${BASE_URL}/admin/contribution/review?token=${encodeURIComponent(token)}`, {
+        const res = await API.fetch(`/admin/contribution/review?token=${encodeURIComponent(token)}`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -2741,20 +3057,45 @@ function showSettingsPanel(panelName) {
 
 async function checkBackendHealth() {
     const el = byId("health-status");
+    const details = byId("api-health-details");
     if (!el) return;
 
+    const profile = API.getCurrentProfile();
+    const checkedAt = new Date();
     try {
-        const res = await fetch(`${BASE_URL}/health`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const res = await API.healthCheck({ timeoutMs: 8000 });
+        const data = res.apiData ?? await res.json();
 
         const ok = data.code === 200;
-        el.textContent = ok ? "服务正常" : "服务异常";
+        el.textContent = `${profile.name} · ${ok ? "服务正常" : "业务异常"} · HTTP ${res.status} · ${res.apiDurationMs}ms`;
         el.style.background = ok ? "rgba(0,210,110,.2)" : "rgba(255,70,70,.2)";
+        const detailText = [
+            `环境：${profile.name} (${profile.key})`,
+            `地址：${profile.backendBaseUrl}`,
+            `连接：${ok ? "成功" : "已连接，但业务状态异常"}`,
+            `HTTP 状态：${res.status}`,
+            `检查时间：${checkedAt.toLocaleString("zh-CN", { hour12: false })}`,
+            `响应耗时：${res.apiDurationMs} ms`
+        ].join("\n");
+        el.title = detailText;
+        if (details) details.textContent = detailText;
     } catch (err) {
         console.error("健康检查失败：", err);
-        el.textContent = "服务未启动";
+        const httpStatus = err.status || "不可用";
+        const duration = Number.isFinite(err.durationMs) ? `${err.durationMs} ms` : "不可用";
+        el.textContent = `${profile.name} · 连接失败 · HTTP ${httpStatus}`;
         el.style.background = "rgba(255,70,70,.2)";
+        const detailText = [
+            `环境：${profile.name} (${profile.key})`,
+            `地址：${profile.backendBaseUrl || "未配置"}`,
+            "连接：失败",
+            `HTTP 状态：${httpStatus}`,
+            `检查时间：${checkedAt.toLocaleString("zh-CN", { hour12: false })}`,
+            `响应耗时：${duration}`,
+            `原因：${err.message || "未知异常"}`
+        ].join("\n");
+        el.title = detailText;
+        if (details) details.textContent = detailText;
     }
 }
 
@@ -2762,7 +3103,7 @@ async function checkTokenValid() {
     if (!token) return;
 
     try {
-        const res = await fetch(`${BASE_URL}/user/me?token=${encodeURIComponent(token)}`);
+        const res = await API.fetch(`/user/me?token=${encodeURIComponent(token)}`);
         if (!res.ok) throw new Error(`Token 验证接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -2794,6 +3135,23 @@ async function checkTokenValid() {
         updateGreeting();
         renderHistoryList();
     }
+}
+
+function handleApiProfileChange() {
+    const auth = AuthStore.read();
+    token = auth.token;
+    username = auth.username;
+    isAdmin = auth.isAdmin;
+    currentUserProfile = null;
+    conversations = [];
+    currentConversation = [];
+    currentConversationId = "";
+    initUserStatus();
+    updateGreeting();
+    renderHistoryList();
+    createNewChat(false);
+    checkBackendHealth();
+    if (token) checkTokenValid();
 }
 
 function appendUserMessage(content) {
@@ -2878,8 +3236,9 @@ async function sendQuestion() {
         if (token) params.set("token", token);
         if (token && currentConversationId && !isAdminMode) params.set("conversationId", currentConversationId);
 
-        const res = await fetch(`${BASE_URL}/question/ask?${params.toString()}`, {
+        const res = await API.fetch(`/question/ask?${params.toString()}`, {
             signal: ctrl.signal,
+            timeoutMs: isAdminMode ? 45000 : 20000,
             method: "GET",
             headers: { "Accept": "application/json" }
         });
@@ -3000,7 +3359,7 @@ async function confirmRenameConversation() {
 
     try {
         const params = new URLSearchParams({ token, conversationId: data.conversationId, title });
-        const res = await fetch(`${BASE_URL}/conversation/title?${params.toString()}`, { method: "POST" });
+        const res = await API.fetch(`/conversation/title?${params.toString()}`, { method: "POST" });
         if (!res.ok) throw new Error(`重命名接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -3145,7 +3504,7 @@ async function doLogin() {
     if (!validateAccount(usernameVal, passwordVal, "login")) return;
 
     try {
-        const res = await fetch(`${BASE_URL}/user/login`, {
+        const res = await API.fetch(`/user/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify({ username: usernameVal, password: passwordVal })
@@ -3192,7 +3551,7 @@ async function doRegister() {
     if (!validateAccount(usernameVal, passwordVal, "register")) return;
 
     try {
-        const res = await fetch(`${BASE_URL}/user/register`, {
+        const res = await API.fetch(`/user/register`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify({ username: usernameVal, password: passwordVal })
@@ -3435,7 +3794,7 @@ async function deleteHistoryConversation(index) {
 
     try {
         const params = new URLSearchParams({ token, conversationId: data.conversationId });
-        const res = await fetch(`${BASE_URL}/conversation/archive?${params.toString()}`, { method: "POST" });
+        const res = await API.fetch(`/conversation/archive?${params.toString()}`, { method: "POST" });
         if (!res.ok) throw new Error(`删除接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -3465,7 +3824,7 @@ async function loadUserHistory() {
     }
 
     try {
-        const res = await fetch(`${BASE_URL}/conversation/list?token=${encodeURIComponent(token)}`);
+        const res = await API.fetch(`/conversation/list?token=${encodeURIComponent(token)}`);
         if (!res.ok) throw new Error(`历史记录接口响应失败：${res.status}`);
 
         const result = await res.json();
@@ -3499,8 +3858,8 @@ async function filterEmptyNewConversations(list) {
         if (item.conversationId === currentConversationId) return item;
 
         try {
-            const res = await fetch(
-                `${BASE_URL}/conversation/messages?token=${encodeURIComponent(token)}&conversationId=${encodeURIComponent(item.conversationId)}`
+            const res = await API.fetch(
+                `/conversation/messages?token=${encodeURIComponent(token)}&conversationId=${encodeURIComponent(item.conversationId)}`
             );
 
             if (!res.ok) return item;
@@ -3534,8 +3893,8 @@ async function openConversation(index) {
     if (!data || !data.conversationId) return;
 
     try {
-        const res = await fetch(
-            `${BASE_URL}/conversation/messages?token=${encodeURIComponent(token)}&conversationId=${encodeURIComponent(data.conversationId)}`
+        const res = await API.fetch(
+            `/conversation/messages?token=${encodeURIComponent(token)}&conversationId=${encodeURIComponent(data.conversationId)}`
         );
         if (!res.ok) throw new Error(`历史详情接口响应失败：${res.status}`);
 
@@ -3580,7 +3939,7 @@ async function updateConversationTitle(conversationId, title) {
 
     try {
         const params = new URLSearchParams({ token, conversationId, title });
-        const res = await fetch(`${BASE_URL}/conversation/title?${params.toString()}`, { method: "POST" });
+        const res = await API.fetch(`/conversation/title?${params.toString()}`, { method: "POST" });
         const result = await res.json();
 
         if (result.code !== 200) {
@@ -4209,6 +4568,7 @@ function initPage() {
     const deepBtn = byId("deep-btn");
     if (deepBtn) deepBtn.classList.toggle("active", localStorage.getItem("deepSearchEnabled") === "true");
 
+    API.onProfileChange(handleApiProfileChange);
     setupEvents();
     initUserStatus();
     updateGreeting();
