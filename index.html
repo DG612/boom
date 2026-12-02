@@ -106,28 +106,6 @@ body.sidebar-open.sidebar-push .chat-container{
     overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
     font-size:18px;font-weight:700;
 }
-.user-info{position:absolute;right:16px;display:flex;align-items:center;gap:10px}
-.health-status{
-    font-size:14px;padding:4px 10px;border-radius:999px;
-    background:rgba(255,255,255,.16);
-    color:var(--text);
-    border:0;cursor:help;max-width:min(52vw,520px);overflow:hidden;
-    white-space:nowrap;text-overflow:ellipsis;
-}
-body.light-theme .health-status{
-    color:#064e3b;
-    border:1px solid rgba(16,185,129,.22);
-}
-.api-health-wrap{position:relative;display:flex;align-items:center}
-.api-health-details{
-    display:none;position:absolute;right:0;top:calc(100% + 10px);z-index:500;
-    width:min(420px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--border);
-    border-radius:12px;background:var(--panel);color:var(--text);box-shadow:0 12px 30px rgba(0,0,0,.16);
-    font-size:12px;line-height:1.7;word-break:break-all;white-space:pre-line;
-}
-.api-health-wrap:hover .api-health-details,
-.api-health-wrap:focus-within .api-health-details{display:block}
-.api-health-details strong{color:var(--text-strong)}
 
 .sidebar-toggle{
     position:fixed;left:0;top:0;z-index:300;
@@ -348,7 +326,13 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
     background:var(--input-bg);
     box-shadow:0 10px 30px rgba(64,56,45,.12);
     overflow:hidden;
-    transition:border-color .2s,box-shadow .2s;
+    transition:min-height .18s ease,border-color .2s,box-shadow .2s;
+}
+.input-wrapper.is-compact{min-height:60px}
+.input-wrapper.is-compact #question-input{
+    min-height:60px;max-height:60px;height:60px;
+    margin-bottom:0;padding:15px 100px 8px 210px;
+    overflow:hidden;white-space:nowrap;
 }
 
 .input-wrapper:focus-within{
@@ -422,8 +406,9 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
     display:flex;gap:8px;max-width:calc(100% - 110px);
 }
 .option-btn{
-    padding:7px 12px;border-radius:24px;border:1px solid var(--border);
+    height:36px;padding:0 12px;border-radius:24px;border:1px solid var(--border);
     background:var(--input-bg);color:var(--text);
+    display:inline-flex;align-items:center;justify-content:center;
     font-size:clamp(12px,1.5vw,13px);line-height:1;
     white-space:nowrap;transition:.2s;
 }
@@ -764,7 +749,6 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
     :root{--header-h:64px}
     .chat-header{padding:12px 14px 12px 64px}
     .chat-header>span{font-size:16px;max-width:48vw}
-    .health-status{font-size:12px;padding:4px 8px}
     .sidebar-toggle{width:56px;font-size:22px}
     .sidebar{padding-top:102px}
     .sidebar-brand{top:12px;min-height:52px}
@@ -783,7 +767,6 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
     body.sidebar-open.sidebar-push .chat-container{left:0;width:100vw}
     .chat-header{padding:8px 52px}
     .chat-header>span{font-size:15px;max-width:60%}
-    .health-status{display:none}
     .sidebar-toggle{width:46px;font-size:20px}
     .sidebar{
         left:-68vw;width:68vw;max-width:260px;height:100dvh;
@@ -898,8 +881,14 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
         overflow-x:auto;scrollbar-width:none;
     }
     .option-buttons::-webkit-scrollbar{display:none}
-    .option-btn{padding:7px 10px;font-size:12px;flex-shrink:0}
+    .option-btn{height:32px;padding:0 10px;font-size:12px;flex-shrink:0}
     #send-btn{right:10px;bottom:10px;height:32px;padding:0 14px;font-size:13px}
+    .input-wrapper.is-compact{min-height:52px}
+    .input-wrapper.is-compact #question-input{
+        min-height:52px;max-height:52px;height:52px;
+        padding:10px 90px 4px 14px;
+    }
+    .input-wrapper.is-compact #question-input::placeholder{color:transparent}
     .modal{padding:14px}
     .modal-content{width:100%;max-width:360px;padding:20px 16px;border-radius:14px}
 }
@@ -942,12 +931,6 @@ body.light-theme .cancel-btn:hover{background:#ded8cc}
 <main class="chat-container start-mode" id="chat-container">
     <header class="chat-header">
         <span id="conversation-title">新对话</span>
-        <div class="user-info">
-            <div class="api-health-wrap">
-                <button id="health-status" class="health-status" type="button" aria-describedby="api-health-details">检查服务中...</button>
-                <div id="api-health-details" class="api-health-details" role="status" aria-live="polite">等待首次健康检查...</div>
-            </div>
-        </div>
     </header>
 
     <div id="chat-messages" class="chat-messages"></div>
@@ -1967,50 +1950,6 @@ function showSettingsPanel(panelName) {
     if (themePanel) themePanel.style.display = panelName === "theme" ? "block" : "none";
 }
 
-async function checkBackendHealth() {
-    const el = byId("health-status");
-    const details = byId("api-health-details");
-    if (!el) return;
-
-    const profile = API.getCurrentProfile();
-    const checkedAt = new Date();
-    try {
-        const res = await API.healthCheck({ timeoutMs: 8000 });
-        const data = res.apiData ?? await res.json();
-
-        const ok = data.code === 200;
-        el.textContent = `${profile.name} · ${ok ? "服务正常" : "业务异常"} · HTTP ${res.status} · ${res.apiDurationMs}ms`;
-        el.style.background = ok ? "rgba(0,210,110,.2)" : "rgba(255,70,70,.2)";
-        const detailText = [
-            `环境：${profile.name} (${profile.key})`,
-            `地址：${profile.backendBaseUrl}`,
-            `连接：${ok ? "成功" : "已连接，但业务状态异常"}`,
-            `HTTP 状态：${res.status}`,
-            `检查时间：${checkedAt.toLocaleString("zh-CN", { hour12: false })}`,
-            `响应耗时：${res.apiDurationMs} ms`
-        ].join("\n");
-        el.title = detailText;
-        if (details) details.textContent = detailText;
-    } catch (err) {
-        console.error("健康检查失败：", err);
-        const httpStatus = err.status || "不可用";
-        const duration = Number.isFinite(err.durationMs) ? `${err.durationMs} ms` : "不可用";
-        el.textContent = `${profile.name} · 连接失败 · HTTP ${httpStatus}`;
-        el.style.background = "rgba(255,70,70,.2)";
-        const detailText = [
-            `环境：${profile.name} (${profile.key})`,
-            `地址：${profile.backendBaseUrl || "未配置"}`,
-            "连接：失败",
-            `HTTP 状态：${httpStatus}`,
-            `检查时间：${checkedAt.toLocaleString("zh-CN", { hour12: false })}`,
-            `响应耗时：${duration}`,
-            `原因：${err.message || "未知异常"}`
-        ].join("\n");
-        el.title = detailText;
-        if (details) details.textContent = detailText;
-    }
-}
-
 async function checkTokenValid() {
     if (!token) return;
 
@@ -2062,7 +2001,6 @@ function handleApiProfileChange() {
     updateGreeting();
     renderHistoryList();
     createNewChat(false);
-    checkBackendHealth();
     if (token) checkTokenValid();
 }
 
@@ -3036,8 +2974,28 @@ function resizeQuestionInput(keepCaretVisible = false) {
     updateQuestionInputScrollbar();
 }
 
+function updateCompactInputState(keepCaretVisible = false) {
+    const input = byId("question-input");
+    const wrapper = input?.closest(".input-wrapper");
+    if (!input || !wrapper) return;
+
+    const compact = document.activeElement !== input && input.value.length === 0;
+    wrapper.classList.toggle("is-compact", compact);
+
+    if (compact) {
+        input.style.height = "";
+        input.style.overflowY = "hidden";
+        wrapper.classList.remove("has-input-scroll");
+        input.classList.remove("has-scroll");
+        updateChatBottomReserve();
+        return;
+    }
+
+    resizeQuestionInput(keepCaretVisible);
+}
+
 function handleQuestionInput() {
-    resizeQuestionInput(true);
+    updateCompactInputState(true);
 }
 
 function resetQuestionInputHeight() {
@@ -3053,7 +3011,7 @@ function resetQuestionInputHeight() {
     if (wrapper) wrapper.classList.remove("has-input-scroll");
 
     requestAnimationFrame(() => {
-        resizeQuestionInput();
+        updateCompactInputState();
         updateChatBottomReserve();
         updateQuestionInputScrollbar();
     });
@@ -3235,6 +3193,8 @@ function setupEvents() {
             input.addEventListener("input", () => {
                 handleQuestionInput();
             });
+            input.addEventListener("focus", () => updateCompactInputState());
+            input.addEventListener("blur", () => updateCompactInputState());
 
             input.addEventListener("scroll", updateQuestionInputScrollbar);
 
@@ -3245,7 +3205,7 @@ function setupEvents() {
                 }
             });
 
-            resizeQuestionInput();
+            updateCompactInputState();
             setupQuestionScrollbarDrag();
         }
 
@@ -3306,7 +3266,7 @@ function setupEvents() {
         updateSidebarPushMode();
         closeHistoryMenus();
         closeUserMenu();
-        resizeQuestionInput();
+        updateCompactInputState();
         updateChatBottomReserve();
         updateQuestionInputScrollbar();
     });
@@ -3325,9 +3285,6 @@ function initPage() {
     renderHistoryList();
     updateSidebarPushMode();
     updateChatBottomReserve();
-    checkBackendHealth();
-    setInterval(checkBackendHealth, 30000);
-
     if (token) checkTokenValid();
 }
 
