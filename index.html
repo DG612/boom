@@ -3367,6 +3367,15 @@ function updateCompactInputState(keepCaretVisible = false) {
     const chatContainer = byId("chat-container");
     if (!input || !wrapper || !chatContainer) return;
 
+    if (chatContainer.classList.contains("start-mode") && input.value.length === 0) {
+        wrapper.classList.remove("is-compact", "has-input-scroll");
+        input.classList.remove("has-scroll");
+        input.style.height = "";
+        input.style.overflowY = "hidden";
+        updateChatBottomReserve();
+        return;
+    }
+
     const compact = !chatContainer.classList.contains("start-mode") &&
         document.activeElement !== input && input.value.length === 0;
     const wasCompact = wrapper.classList.contains("is-compact");
