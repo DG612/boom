@@ -243,13 +243,20 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
 .chat-messages:hover,.chat-messages.scrolling{scrollbar-color:var(--scroll) transparent}
 .chat-messages::-webkit-scrollbar,
 .history-scroll-area::-webkit-scrollbar,
-.settings-content::-webkit-scrollbar{width:6px}
+.settings-content::-webkit-scrollbar,
+.profile-card::-webkit-scrollbar,
+.study-card::-webkit-scrollbar{width:6px}
 .chat-messages::-webkit-scrollbar-track,
 .history-scroll-area::-webkit-scrollbar-track,
-.settings-content::-webkit-scrollbar-track{background:transparent}
+.settings-content::-webkit-scrollbar-track,
+.profile-card::-webkit-scrollbar-track,
+.study-card::-webkit-scrollbar-track{background:transparent}
 .chat-messages::-webkit-scrollbar-thumb,
 .history-scroll-area::-webkit-scrollbar-thumb,
-.settings-content::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:3px}
+.settings-content::-webkit-scrollbar-thumb,
+.profile-card::-webkit-scrollbar-thumb,
+.study-card::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:3px}
+.profile-card,.study-card{scrollbar-width:thin;scrollbar-color:var(--scroll) transparent}
 .chat-messages::-webkit-scrollbar-thumb{background:transparent}
 .chat-messages:hover::-webkit-scrollbar-thumb,
 .chat-messages.scrolling::-webkit-scrollbar-thumb{background:var(--scroll)}
@@ -1954,6 +1961,8 @@ function showChatView() {
     const inputArea = $(".input-area");
 
     hideAuxiliaryPages();
+    document.body.classList.remove("auxiliary-page-open");
+    renderHistoryList();
 
     if (chatMessages) chatMessages.style.display = "";
     if (inputArea) inputArea.style.display = "";
@@ -1971,6 +1980,8 @@ function openAuxiliaryPage(pageId, title) {
     if (inputArea) inputArea.style.display = "none";
 
     hideAuxiliaryPages();
+    document.body.classList.add("auxiliary-page-open");
+    renderHistoryList();
 
     const page = byId(pageId);
     if (page) page.style.display = "flex";
@@ -2863,7 +2874,8 @@ function renderHistoryList() {
     conversations.forEach((item, index) => {
         const div = document.createElement("div");
         div.className = "history-record";
-        div.classList.toggle("selected", item.conversationId && item.conversationId === currentConversationId);
+        div.classList.toggle("selected", !document.body.classList.contains("auxiliary-page-open") &&
+            item.conversationId && item.conversationId === currentConversationId);
         div.onclick = () => openConversation(index);
 
         const titleSpan = document.createElement("span");
@@ -3142,7 +3154,11 @@ async function openConversation(index) {
             chatContainer.classList.add("chat-active");
         }
 
-        if (input) input.placeholder = "请输入你的问题";
+        if (input) {
+            input.placeholder = "请输入你的问题";
+            input.blur();
+            updateCompactInputState();
+        }
         setConversationTitle(data.title || "新对话");
         renderHistoryList();
         scrollChatToBottom();
