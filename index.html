@@ -529,6 +529,11 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
 .study-progress{width:100%;height:10px;margin:10px 0;border-radius:99px;background:var(--border);overflow:hidden}
 .study-progress>span{display:block;height:100%;background:var(--progress);transition:width .25s}
 .study-date{margin:20px 0 8px;color:var(--text-strong);font-weight:700}
+.study-today-heading{margin:18px 0 8px;color:var(--text-strong);font-size:15px;font-weight:650}
+.study-chat-link{display:inline-flex;align-items:center;min-height:38px;margin-top:12px;
+    padding:8px 14px;border:1px solid var(--border);border-radius:11px;
+    background:var(--soft);color:var(--text-strong);font:inherit;font-size:13px}
+.study-chat-link:hover{background:var(--hover)}
 .study-task.completed{opacity:.72}.study-task.completed h3{text-decoration:line-through}
 .study-badge{display:inline-block;padding:3px 8px;border-radius:99px;background:var(--active);font-size:12px}
 @media(max-width:600px){.study-page{padding:10px}.study-card{width:100%;height:calc(100dvh - 84px);padding:16px}.study-grid{grid-template-columns:1fr}}
@@ -1222,16 +1227,25 @@ button,.history-record{touch-action:manipulation;-webkit-tap-highlight-color:tra
         <div class="study-card">
             <div class="study-head"><h2>学习规划</h2><div class="study-actions">
                 <button class="study-btn" type="button" onclick="showStudyList()">我的计划</button>
+                <button class="study-btn" type="button" onclick="showTodayTasks()">每日任务</button>
                 <button class="study-btn primary" type="button" onclick="showStudyCreate()">创建新计划</button>
             </div></div>
             <div id="study-notice" class="study-muted" role="status" aria-live="polite"></div>
             <div id="study-list-view">
                 <div class="study-row"><label class="study-field">状态筛选
                     <select id="study-status-filter" onchange="loadStudyPlans()">
-                        <option value="">全部</option><option value="ACTIVE">进行中</option>
+                        <option value="">未归档</option><option value="ACTIVE">进行中</option>
                         <option value="COMPLETED">已完成</option><option value="ARCHIVED">已归档</option>
+                        <option value="ALL">全部计划</option>
                     </select></label><button class="study-btn" type="button" onclick="loadStudyPlans()">刷新</button></div>
                 <div id="study-list"></div>
+            </div>
+            <div id="study-today-view" hidden>
+                <div class="study-row"><label class="study-field">任务日期
+                    <input id="study-today-date" type="date" onchange="loadTodayTasks()"></label>
+                    <button class="study-btn" type="button" onclick="loadTodayTasks()">刷新</button></div>
+                <div id="study-today-summary"></div>
+                <div id="study-today-list"></div>
             </div>
             <div id="study-create-view" hidden>
                 <p class="study-muted">用自然语言描述科目、目标、天数和每天可用时间。需要补充条件时可继续发送。</p>
@@ -1907,11 +1921,15 @@ async function loadUserProfile(showMessage = false) {
         return;
     }
 
+    const session = studySessionKey();
+    const requestToken = token;
+
     try {
-        const res = await API.fetch(`/user/profile?token=${encodeURIComponent(token)}`);
+        const res = await API.fetch(`/user/profile?token=${encodeURIComponent(requestToken)}`);
         if (!res.ok) throw new Error(`用户资料接口响应失败：${res.status}`);
 
         const result = await res.json();
+        if (session !== studySessionKey()) return;
 
         if (result.code !== 200) {
             console.error("读取用户资料失败：", result.msg);
@@ -1923,6 +1941,7 @@ async function loadUserProfile(showMessage = false) {
 
         if (showMessage) showToast("已重新加载个人资料");
     } catch (err) {
+        if (session !== studySessionKey()) return;
         console.error("读取用户资料失败：", err);
         if (showMessage) showToast("读取用户资料失败，请稍后重试");
     }
@@ -1935,6 +1954,7 @@ async function saveProfile() {
     }
 
     const saveBtn = byId("profile-save-btn");
+    const session = studySessionKey();
 
     try {
         const payload = getProfileFormPayload();
@@ -1953,6 +1973,7 @@ async function saveProfile() {
         if (!res.ok) throw new Error(`保存用户资料接口响应失败：${res.status}`);
 
         const result = await res.json();
+        if (session !== studySessionKey()) return;
 
         if (result.code !== 200) {
             showToast(result.msg || "保存失败");
@@ -1969,6 +1990,7 @@ async function saveProfile() {
         updateGreeting();
         showToast("个人资料已保存");
     } catch (err) {
+        if (session !== studySessionKey()) return;
         console.error("保存个人资料失败：", err);
         showToast(err.message || "保存失败，请稍后重试");
     } finally {
@@ -2154,6 +2176,22 @@ let studyGenerationConversationId = null;
 let studyGenerationBusy = false;
 const studyBusyTasks = new Set();
 
+function resetStudyState() {
+    studyCurrentPlanId = null;
+    studyCurrentPlan = null;
+    studyGenerationConversationId = null;
+    ["study-list", "study-today-list", "study-today-summary", "study-detail", "study-tasks"].forEach(id => {
+        const element = byId(id);
+        if (element) element.textContent = "";
+    });
+    const prompt = byId("study-prompt");
+    if (prompt) prompt.value = "";
+    const answer = byId("study-generation-answer");
+    if (answer) { answer.textContent = ""; answer.hidden = true; }
+    studyView("list");
+    studyNotice("");
+}
+
 function studyNotice(message, isError = false) {
     const el = byId("study-notice");
     if (el) {
@@ -2163,16 +2201,28 @@ function studyNotice(message, isError = false) {
 }
 
 function studyView(name) {
-    ["list", "create", "detail"].forEach(view => {
+    ["list", "today", "create", "detail"].forEach(view => {
         const el = byId(`study-${view}-view`);
         if (el) el.hidden = view !== name;
     });
 }
 
+function studySessionKey() {
+    return `${API.getCurrentProfile().key}:${token}`;
+}
+
+function localDateValue(date = new Date()) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
+
 function studyError(error) {
     if (error?.code === "API_TIMEOUT") return "请求超时，请稍后再试。";
     if (error?.code === "API_NETWORK_ERROR") return "网络连接失败，请检查开发后端。";
-    if (error?.status === 401 || error?.status === 403) return "登录已失效，请重新登录。";
+    if (error?.status === 401 || error?.code === 401) return "登录已失效，请重新登录。";
+    if (error?.status === 403 || error?.code === 403) return "当前账号无权执行此操作。";
     const message = error?.safeMessage || "操作失败，请稍后再试。";
     return /\n|Exception|StackTrace|SQLException|\bat\s+\w+[.(]/i.test(message)
         ? "后端处理失败，请稍后再试。" : message;
@@ -2180,6 +2230,14 @@ function studyError(error) {
 
 function studyDateTime(value) {
     return value ? String(value).replace("T", " ").slice(0, 16) : "未知时间";
+}
+
+function studyStatusLabel(status) {
+    return ({ ACTIVE: "进行中", COMPLETED: "已完成", ARCHIVED: "已归档" })[status] || status || "未知";
+}
+
+function studyPriorityLabel(priority) {
+    return ({ LOW: "低优先级", MEDIUM: "中优先级", HIGH: "高优先级" })[priority] || priority || "未设置优先级";
 }
 
 async function studyRequest(method, path, params = {}, body) {
@@ -2195,8 +2253,13 @@ async function studyRequest(method, path, params = {}, body) {
             body: JSON.stringify(body)
         })
     });
-    const result = await response.json();
-    if (result.code !== 200) throw { safeMessage: result.msg || "后端处理失败，请稍后再试。" };
+    let result;
+    try { result = await response.json(); }
+    catch (_) { throw { status: response.status, safeMessage: "后端响应格式异常，请稍后再试。" }; }
+    if (!response.ok || result?.code !== 200) {
+        throw { status: response.status, code: result?.code,
+            safeMessage: result?.msg || "后端处理失败，请稍后再试。" };
+    }
     return { data: result.data, response };
 }
 
@@ -2210,10 +2273,25 @@ function openStudyPage() {
     showStudyList();
 }
 
+function openStudyPlanDetail(planId) {
+    if (!token) { showToast("请先登录后查看个人计划"); showLoginModal(); return; }
+    openAuxiliaryPage("study-page", "学习规划");
+    loadStudyDetail(planId);
+}
+
 function showStudyList() {
     studyView("list");
     studyNotice("");
     if (token) loadStudyPlans();
+}
+
+function showTodayTasks() {
+    if (!token) { showLoginModal(); return; }
+    studyView("today");
+    studyNotice("");
+    const dateInput = byId("study-today-date");
+    if (dateInput && !dateInput.value) dateInput.value = localDateValue();
+    loadTodayTasks();
 }
 
 function showStudyCreate() {
@@ -2234,6 +2312,7 @@ async function generateStudyPlan() {
     if (!token) { studyNotice("请先登录。", true); return; }
     if (!question) { studyNotice("请描述你的学习需求。", true); prompt?.focus(); return; }
     if (studyGenerationBusy) return;
+    const session = studySessionKey();
     studyGenerationBusy = true;
     if (button) button.disabled = true;
     studyNotice("正在分析学习需求并生成计划…");
@@ -2244,6 +2323,7 @@ async function generateStudyPlan() {
             method: "GET", headers: { "Accept": "application/json" }, timeoutMs: 90000
         });
         const result = await response.json();
+        if (session !== studySessionKey()) return;
         if (result.code !== 200) throw { safeMessage: result.msg || "生成计划失败，请重试。" };
         const data = result.data || {};
         if (data.conversationId) studyGenerationConversationId = data.conversationId;
@@ -2257,12 +2337,13 @@ async function generateStudyPlan() {
             studyNotice(`计划生成完成${agentId ? ` · ${agentId}` : ""}，已创建 ${data.generatedTaskCount ?? "若干"} 项任务。`);
             prompt.value = "";
             await loadStudyDetail(data.planId);
+            if (session === studySessionKey()) await loadStudyPlans();
         } else {
-            studyNotice("还需要补充信息，请继续描述并再次发送。" + (agentId ? ` · ${agentId}` : ""));
+            studyNotice("尚未保存计划；如需补充条件，请继续描述。" + (agentId ? ` · ${agentId}` : ""));
             if (prompt) prompt.value = "";
         }
     } catch (error) {
-        studyNotice(studyError(error), true);
+        if (session === studySessionKey()) studyNotice(studyError(error), true);
     } finally {
         studyGenerationBusy = false;
         if (button) button.disabled = false;
@@ -2281,34 +2362,78 @@ function studyProgressHtml(progress) {
 async function loadStudyPlans() {
     const list = byId("study-list");
     if (!list || !token) return;
+    const session = studySessionKey();
     list.textContent = "正在加载学习计划…";
     try {
         const status = byId("study-status-filter")?.value || "";
-        const { data } = await studyRequest("GET", "/study-plan/list", { status });
-        const plans = Array.isArray(data) ? data : [];
+        const { data } = await studyRequest("GET", "/study-plan/list", { status: status === "ALL" ? "" : status });
+        if (session !== studySessionKey() || status !== (byId("study-status-filter")?.value || "")) return;
+        const allPlans = Array.isArray(data) ? data : [];
+        const plans = status === "" ? allPlans.filter(plan => plan.status !== "ARCHIVED") : allPlans;
         if (!plans.length) { list.textContent = "暂无学习计划。"; return; }
         list.innerHTML = plans.map(plan => `<article class="study-plan-item">
-            <div class="study-row"><h3>${escapeHtml(plan.title || "未命名计划")}</h3><span class="study-badge">${escapeHtml(plan.status || "ACTIVE")}</span></div>
+            <div class="study-row"><h3>${escapeHtml(plan.title || "未命名计划")}</h3><span class="study-badge">${escapeHtml(studyStatusLabel(plan.status || "ACTIVE"))}</span></div>
             <div class="study-muted">${escapeHtml(plan.subject || "未填写科目")} · 创建于 ${escapeHtml(studyDateTime(plan.createdAt))}</div>
             <p>${escapeHtml(plan.goal || "")}</p>
             <div class="study-actions"><button class="study-btn" type="button" data-study-open="${escapeHtml(String(plan.planId))}">查看详情</button></div>
         </article>`).join("");
         const cards = [...list.querySelectorAll(".study-plan-item")];
         await Promise.all(cards.map(async card => {
+            if (session !== studySessionKey()) return;
             const id = card.querySelector("[data-study-open]")?.dataset.studyOpen;
             if (!id) return;
             try {
                 const { data: progress } = await studyRequest("GET", "/study-plan/task/progress", { planId: id });
+                if (session !== studySessionKey()) return;
                 card.insertAdjacentHTML("beforeend", studyProgressHtml(progress));
             } catch (_) { /* The list remains usable when a progress request fails. */ }
         }));
     } catch (error) {
-        list.textContent = studyError(error);
+        if (session === studySessionKey()) list.textContent = studyError(error);
+    }
+}
+
+async function loadTodayTasks() {
+    const list = byId("study-today-list");
+    const summary = byId("study-today-summary");
+    if (!list || !summary || !token) return;
+    const session = studySessionKey();
+    const date = byId("study-today-date")?.value || localDateValue();
+    list.textContent = "正在加载每日任务…";
+    summary.textContent = "";
+    try {
+        const { data } = await studyRequest("GET", "/study-plan/list");
+        if (session !== studySessionKey()) return;
+        const plans = (Array.isArray(data) ? data : []).filter(plan => plan.status !== "ARCHIVED");
+        const results = await Promise.allSettled(plans.map(async plan => {
+            const { data: tasks } = await studyRequest("GET", "/study-plan/task/list", {
+                planId: plan.planId, taskDate: date
+            });
+            return { plan, tasks: Array.isArray(tasks) ? tasks : [] };
+        }));
+        if (session !== studySessionKey() || date !== (byId("study-today-date")?.value || localDateValue())) return;
+        const groups = results.filter(result => result.status === "fulfilled")
+            .map(result => result.value).filter(group => group.tasks.length);
+        const tasks = groups.flatMap(group => group.tasks);
+        const completed = tasks.filter(task => task.status === "COMPLETED").length;
+        const total = tasks.length;
+        summary.innerHTML = `<div class="study-today-heading">${escapeHtml(date)} · 今日进度</div>` +
+            studyProgressHtml({ total, completed, pending: total - completed,
+                completionRate: total ? completed / total * 100 : 0 });
+        const failed = results.some(result => result.status === "rejected");
+        list.innerHTML = groups.length ? groups.map(group =>
+            `<div class="study-today-heading">${escapeHtml(group.plan.title || "未命名计划")}</div>` +
+            group.tasks.map(task => studyTaskHtml(task, false, group.plan.planId, "today")).join("")
+        ).join("") : (failed ? "今日任务暂时无法加载。" : "今日暂无任务。");
+        studyNotice(failed ? "部分计划的任务暂时无法加载，请稍后刷新。" : "", failed);
+    } catch (error) {
+        if (session === studySessionKey()) list.textContent = studyError(error);
     }
 }
 
 async function loadStudyDetail(planId) {
     if (!planId || !token) return;
+    const session = studySessionKey();
     if (String(studyCurrentPlanId) !== String(planId)) {
         const dateFilter = byId("study-date-filter");
         if (dateFilter) dateFilter.value = "";
@@ -2327,25 +2452,63 @@ async function loadStudyDetail(planId) {
             studyRequest("GET", "/study-plan/task/list", { planId, taskDate: date }),
             studyRequest("GET", "/study-plan/task/progress", { planId })
         ]);
-        if (String(studyCurrentPlanId) !== String(planId)) return;
+        if (session !== studySessionKey() || String(studyCurrentPlanId) !== String(planId) ||
+            date !== (byId("study-date-filter")?.value || "")) return;
         if (!plan || !plan.planId) throw { safeMessage: "计划不存在或已无法访问。" };
         studyCurrentPlan = plan;
         const archived = plan.status === "ARCHIVED";
         if (detail) detail.innerHTML = `<h2>${escapeHtml(plan.title || "未命名计划")}</h2>
-            <p class="study-muted">科目：${escapeHtml(plan.subject || "未填写")} · 状态：${escapeHtml(plan.status || "ACTIVE")}</p>
+            <p class="study-muted">科目：${escapeHtml(plan.subject || "未填写")} · 状态：${escapeHtml(studyStatusLabel(plan.status || "ACTIVE"))}</p>
             <p>目标：${escapeHtml(plan.goal || "未填写")}</p>
             <div class="study-panel">${escapeHtml(plan.content || "暂无总体说明")}</div>
             ${studyProgressHtml(progress)}
-            <div class="study-actions"><button class="study-btn" type="button" onclick="editStudyPlan()" ${archived ? "disabled" : ""}>编辑计划</button>
+            <div class="study-actions">${plan.conversationId ? `<button class="study-btn" type="button" onclick="continueStudyPlanConversation()">继续对话调整</button>` : ""}
+            <button class="study-btn" type="button" onclick="editStudyPlan()" ${archived ? "disabled" : ""}>编辑计划</button>
             <button class="study-btn" type="button" onclick="setStudyPlanStatus('COMPLETED')" ${archived ? "disabled" : ""}>标记已完成</button>
             <button class="study-btn" type="button" onclick="setStudyPlanStatus('ACTIVE')" ${archived ? "disabled" : ""}>继续进行</button>
-            <button class="study-btn" type="button" onclick="setStudyPlanStatus('ARCHIVED')" ${archived ? "disabled" : ""}>归档</button></div>
+            <button class="study-btn" type="button" onclick="archiveStudyPlan()" ${archived ? "disabled" : ""}>归档</button></div>
             <div id="study-edit-fields" hidden></div>`;
         renderStudyTasks(Array.isArray(tasks) ? tasks : [], archived);
         studyNotice("");
     } catch (error) {
-        studyNotice(studyError(error), true);
+        if (session === studySessionKey()) studyNotice(studyError(error), true);
     }
+}
+
+async function continueStudyPlanConversation() {
+    const conversationId = studyCurrentPlan?.conversationId;
+    if (!token || !conversationId) { studyNotice("该计划没有可继续的关联对话。", true); return; }
+    const session = studySessionKey();
+    if (!conversations.some(item => item.conversationId === conversationId)) await loadUserHistory();
+    if (session !== studySessionKey()) return;
+    const index = conversations.findIndex(item => item.conversationId === conversationId);
+    if (index < 0) { studyNotice("关联对话暂时无法打开，请从历史记录中查找。", true); return; }
+    await openConversation(index);
+}
+
+function studyTaskHtml(task, archived, planId, scope = "detail") {
+    const done = task.status === "COMPLETED";
+    const id = escapeHtml(String(task.taskId));
+    const safePlanId = escapeHtml(String(planId));
+    const safeScope = scope === "today" ? "today" : "detail";
+    const minutes = Math.max(0, Number(task.estimatedMinutes) || 0);
+    return `<article class="study-task ${done ? "completed" : ""}" data-study-card-plan="${safePlanId}"
+        data-study-card-task="${id}" data-study-card-scope="${safeScope}">
+        <div class="study-row"><h3>${escapeHtml(task.title || "未命名任务")}</h3>
+        <span class="study-badge">${escapeHtml(studyPriorityLabel(task.priority))}</span></div>
+        <p>${escapeHtml(task.description || "")}</p>
+        <p class="study-muted">日期：${escapeHtml(task.taskDate || "未安排")} · 预计 ${minutes} 分钟 · ${done ? "已完成" : "待完成"}</p>
+        <div class="study-actions"><button class="study-btn" type="button" data-study-edit-task="${id}"
+            data-study-title="${escapeHtml(task.title || "")}" data-study-description="${escapeHtml(task.description || "")}"
+            data-study-minutes="${minutes}" data-study-priority="${escapeHtml(task.priority || "MEDIUM")}" ${archived ? "disabled" : ""}>编辑任务</button>
+        <button class="study-btn" type="button" data-study-task="${id}"
+            data-study-plan-id="${safePlanId}" data-study-scope="${safeScope}"
+            data-study-status="${done ? "PENDING" : "COMPLETED"}" ${archived ? "disabled" : ""}>${done ? "撤销完成" : "标记完成"}</button>
+        ${done || archived ? "" : `<input type="date" aria-label="调整任务日期" data-study-date="${id}" value="${escapeHtml(task.taskDate || "")}">
+            <button class="study-btn" type="button" data-study-reschedule="${id}"
+                data-study-plan-id="${safePlanId}" data-study-scope="${safeScope}">调整日期</button>`}</div>
+        <div class="study-task-edit" hidden></div>
+    </article>`;
 }
 
 function renderStudyTasks(tasks, archived) {
@@ -2359,50 +2522,115 @@ function renderStudyTasks(tasks, archived) {
         groups.get(date).push(task);
     });
     container.innerHTML = [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([date, items]) =>
-        `<div class="study-date">${escapeHtml(date)}</div>` + items.map(task => {
-            const done = task.status === "COMPLETED";
-            const id = escapeHtml(String(task.taskId));
-            return `<article class="study-task ${done ? "completed" : ""}">
-                <div class="study-row"><h3>${escapeHtml(task.title || "未命名任务")}</h3>
-                <span class="study-badge">${escapeHtml(task.priority || "MEDIUM")}</span></div>
-                <p>${escapeHtml(task.description || "")}</p>
-                <p class="study-muted">预计 ${Number(task.estimatedMinutes) || 0} 分钟 · ${done ? "已完成" : "待完成"}</p>
-                <div class="study-actions"><button class="study-btn" type="button" data-study-task="${id}" data-study-status="${done ? "PENDING" : "COMPLETED"}" ${archived ? "disabled" : ""}>${done ? "撤销完成" : "标记完成"}</button>
-                ${done || archived ? "" : `<input type="date" aria-label="调整任务日期" data-study-date="${id}" value="${escapeHtml(task.taskDate || "")}"><button class="study-btn" type="button" data-study-reschedule="${id}">调整日期</button>`}</div>
-            </article>`;
-        }).join("")
+        `<div class="study-date">${escapeHtml(date)}</div>` +
+        items.map(task => studyTaskHtml(task, archived, studyCurrentPlanId)).join("")
     ).join("");
 }
 
-async function changeStudyTask(taskId, mode, value, button) {
-    if (!studyCurrentPlanId || studyCurrentPlan?.status === "ARCHIVED" || studyBusyTasks.has(taskId)) return;
-    studyBusyTasks.add(taskId);
+async function changeStudyTask(taskId, mode, value, button, planId = studyCurrentPlanId, scope = "detail") {
+    const busyKey = `${studySessionKey()}:${planId}:${taskId}`;
+    if (!planId || (scope !== "today" && studyCurrentPlan?.status === "ARCHIVED") || studyBusyTasks.has(busyKey)) return;
+    const session = studySessionKey();
+    studyBusyTasks.add(busyKey);
     if (button) button.disabled = true;
     try {
         const path = mode === "status" ? "/study-plan/task/status" : "/study-plan/task/reschedule";
         const body = mode === "status"
-            ? { planId: studyCurrentPlanId, taskId, status: value }
-            : { planId: studyCurrentPlanId, taskId, taskDate: value };
+            ? { planId, taskId, status: value }
+            : { planId, taskId, taskDate: value };
         if (mode === "reschedule" && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
             throw { safeMessage: "请先选择有效日期。" };
         }
         await studyRequest("POST", path, {}, body);
-        await loadStudyDetail(studyCurrentPlanId);
+        if (session !== studySessionKey()) return;
+        if (scope === "today") await loadTodayTasks();
+        else await loadStudyDetail(planId);
     } catch (error) {
-        studyNotice(studyError(error), true);
-        if (button) button.disabled = false;
+        if (session === studySessionKey()) studyNotice(studyError(error), true);
     } finally {
-        studyBusyTasks.delete(taskId);
+        if (button) button.disabled = false;
+        studyBusyTasks.delete(busyKey);
     }
 }
 
 async function setStudyPlanStatus(status) {
     if (!studyCurrentPlanId || studyCurrentPlan?.status === "ARCHIVED") return;
-    if (status === "ARCHIVED" && !confirm("确定归档这个学习计划吗？")) return;
+    const session = studySessionKey();
+    const planId = studyCurrentPlanId;
     try {
-        await studyRequest("POST", "/study-plan/status", { planId: studyCurrentPlanId, status });
-        await loadStudyDetail(studyCurrentPlanId);
-    } catch (error) { studyNotice(studyError(error), true); }
+        await studyRequest("POST", "/study-plan/status", { planId, status });
+        if (session !== studySessionKey()) return;
+        await loadStudyDetail(planId);
+        if (session === studySessionKey()) await loadStudyPlans();
+    } catch (error) { if (session === studySessionKey()) studyNotice(studyError(error), true); }
+}
+
+async function archiveStudyPlan() {
+    if (!studyCurrentPlanId || studyCurrentPlan?.status === "ARCHIVED") return;
+    if (!confirm("确定归档这个学习计划吗？")) return;
+    const session = studySessionKey();
+    const planId = studyCurrentPlanId;
+    try {
+        await studyRequest("POST", "/study-plan/delete", { planId });
+        if (session !== studySessionKey()) return;
+        await loadStudyDetail(planId);
+        if (session === studySessionKey()) await loadStudyPlans();
+    } catch (error) { if (session === studySessionKey()) studyNotice(studyError(error), true); }
+}
+
+function editStudyTask(button) {
+    const card = button.closest(".study-task");
+    const fields = card?.querySelector(".study-task-edit");
+    if (!fields) return;
+    fields.hidden = false;
+    fields.innerHTML = `<div class="study-grid">
+        <label class="study-field">任务标题<input data-study-task-field="title" maxlength="200"></label>
+        <label class="study-field">预计耗时（分钟）<input data-study-task-field="estimatedMinutes" type="number" min="0" step="1"></label></div>
+        <label class="study-field">任务说明<textarea data-study-task-field="description"></textarea></label>
+        <label class="study-field">优先级<select data-study-task-field="priority">
+            <option value="LOW">低</option><option value="MEDIUM">中</option><option value="HIGH">高</option>
+        </select></label>
+        <div class="study-actions"><button class="study-btn primary" type="button" data-study-save-task>保存任务</button>
+        <button class="study-btn" type="button" data-study-cancel-task>取消</button></div>`;
+    fields.querySelector('[data-study-task-field="title"]').value = button.dataset.studyTitle || "";
+    fields.querySelector('[data-study-task-field="description"]').value = button.dataset.studyDescription || "";
+    fields.querySelector('[data-study-task-field="estimatedMinutes"]').value = button.dataset.studyMinutes || "0";
+    fields.querySelector('[data-study-task-field="priority"]').value =
+        ["LOW", "MEDIUM", "HIGH"].includes(button.dataset.studyPriority) ? button.dataset.studyPriority : "MEDIUM";
+    fields.querySelector('[data-study-task-field="title"]').focus();
+}
+
+async function saveStudyTaskEdit(button) {
+    const card = button.closest(".study-task");
+    if (!card || !token) return;
+    const planId = card.dataset.studyCardPlan;
+    const taskId = card.dataset.studyCardTask;
+    const scope = card.dataset.studyCardScope;
+    const field = name => card.querySelector(`[data-study-task-field="${name}"]`)?.value || "";
+    const title = field("title").trim();
+    const estimatedMinutes = Number(field("estimatedMinutes"));
+    if (!title) { studyNotice("任务标题不能为空。", true); return; }
+    if (!Number.isInteger(estimatedMinutes) || estimatedMinutes < 0) {
+        studyNotice("预计耗时必须是非负整数。", true); return;
+    }
+    const body = { planId, taskId, title, description: field("description").trim(),
+        estimatedMinutes, priority: field("priority") };
+    const session = studySessionKey();
+    const busyKey = `${session}:${planId}:${taskId}`;
+    if (studyBusyTasks.has(busyKey)) return;
+    studyBusyTasks.add(busyKey);
+    button.disabled = true;
+    try {
+        await studyRequest("POST", "/study-plan/task/update", {}, body);
+        if (session !== studySessionKey()) return;
+        if (scope === "today") await loadTodayTasks();
+        else await loadStudyDetail(planId);
+    } catch (error) {
+        if (session === studySessionKey()) studyNotice(studyError(error), true);
+    } finally {
+        studyBusyTasks.delete(busyKey);
+        button.disabled = false;
+    }
 }
 
 function editStudyPlan() {
@@ -2419,7 +2647,9 @@ function editStudyPlan() {
 
 async function saveStudyPlanEdit(button) {
     if (!studyCurrentPlanId || studyCurrentPlan?.status === "ARCHIVED") return;
-    const changes = { planId: studyCurrentPlanId };
+    const session = studySessionKey();
+    const planId = studyCurrentPlanId;
+    const changes = { planId };
     byId("study-edit-fields")?.querySelectorAll("[data-study-edit]").forEach(input => {
         const key = input.dataset.studyEdit;
         if (input.value !== (studyCurrentPlan[key] || "")) changes[key] = input.value;
@@ -2428,8 +2658,11 @@ async function saveStudyPlanEdit(button) {
     button.disabled = true;
     try {
         await studyRequest("POST", "/study-plan/update", {}, changes);
-        await loadStudyDetail(studyCurrentPlanId);
-    } catch (error) { studyNotice(studyError(error), true); button.disabled = false; }
+        if (session !== studySessionKey()) return;
+        await loadStudyDetail(planId);
+        if (session === studySessionKey()) await loadStudyPlans();
+    } catch (error) { if (session === studySessionKey()) studyNotice(studyError(error), true); }
+    finally { button.disabled = false; }
 }
 
 function setupStudyTaskActions() {
@@ -2437,18 +2670,27 @@ function setupStudyTaskActions() {
         const button = event.target.closest("[data-study-open]");
         if (button) loadStudyDetail(button.dataset.studyOpen);
     });
-    byId("study-tasks")?.addEventListener("click", event => {
-        const button = event.target.closest("[data-study-task],[data-study-reschedule]");
+    const onTaskAction = event => {
+        const button = event.target.closest("[data-study-task],[data-study-reschedule],[data-study-edit-task],[data-study-save-task],[data-study-cancel-task]");
         if (!button) return;
+        if (button.hasAttribute("data-study-edit-task")) { editStudyTask(button); return; }
+        if (button.hasAttribute("data-study-save-task")) { saveStudyTaskEdit(button); return; }
+        if (button.hasAttribute("data-study-cancel-task")) {
+            button.closest(".study-task-edit").hidden = true;
+            return;
+        }
+        const planId = button.dataset.studyPlanId || studyCurrentPlanId;
+        const scope = button.dataset.studyScope || "detail";
         if (button.dataset.studyTask) {
-            changeStudyTask(button.dataset.studyTask, "status", button.dataset.studyStatus, button);
+            changeStudyTask(button.dataset.studyTask, "status", button.dataset.studyStatus, button, planId, scope);
         } else {
             const id = button.dataset.studyReschedule;
-            const dateInput = [...byId("study-tasks").querySelectorAll("[data-study-date]")]
-                .find(el => el.dataset.studyDate === id);
-            changeStudyTask(id, "reschedule", dateInput?.value || "", button);
+            const dateInput = button.closest(".study-task")?.querySelector("[data-study-date]");
+            changeStudyTask(id, "reschedule", dateInput?.value || "", button, planId, scope);
         }
-    });
+    };
+    byId("study-tasks")?.addEventListener("click", onTaskAction);
+    byId("study-today-list")?.addEventListener("click", onTaskAction);
 }
 
 
@@ -2463,20 +2705,27 @@ function showSettingsPanel(panelName) {
 async function checkTokenValid() {
     if (!token) return;
 
+    const session = studySessionKey();
+    const requestToken = token;
+
     try {
-        const res = await API.fetch(`/user/me?token=${encodeURIComponent(token)}`);
+        const res = await API.fetch(`/user/me?token=${encodeURIComponent(requestToken)}`);
         if (!res.ok) throw new Error(`Token 验证接口响应失败：${res.status}`);
 
         const result = await res.json();
+        if (session !== studySessionKey()) return;
         if (result.code !== 200) {
             console.warn("Token 已失效：", result.msg);
             clearUserInfo();
             conversations = [];
             currentConversation = [];
             currentConversationId = "";
+            resetStudyState();
             initUserStatus();
             updateGreeting();
             renderHistoryList();
+            createNewChat(false);
+            showLoginModal();
             return;
         }
 
@@ -2487,10 +2736,12 @@ async function checkTokenValid() {
         }
 
         await loadUserProfile(false);
+        if (session !== studySessionKey()) return;
         initUserStatus();
         updateGreeting();
         await loadUserHistory();
     } catch (err) {
+        if (session !== studySessionKey()) return;
         console.error("Token 验证异常，保留本地登录信息：", err);
         initUserStatus();
         updateGreeting();
@@ -2507,9 +2758,7 @@ function handleApiProfileChange() {
     conversations = [];
     currentConversation = [];
     currentConversationId = "";
-    studyCurrentPlanId = null;
-    studyCurrentPlan = null;
-    studyGenerationConversationId = null;
+    resetStudyState();
     initUserStatus();
     updateGreeting();
     renderHistoryList();
@@ -2527,7 +2776,7 @@ function appendUserMessage(content) {
     `);
 }
 
-function appendAiMessage(answer) {
+function appendAiMessage(answer, savedPlanId = null) {
     const chat = byId("chat-messages");
     if (!chat) return;
 
@@ -2540,6 +2789,14 @@ function appendAiMessage(answer) {
             </div>
         </div>
     `);
+    if (savedPlanId && token) {
+        const action = document.createElement("button");
+        action.type = "button";
+        action.className = "study-chat-link";
+        action.textContent = "查看已保存的学习计划";
+        action.addEventListener("click", () => openStudyPlanDetail(savedPlanId));
+        chat.lastElementChild?.querySelector(".bubble")?.appendChild(action);
+    }
 }
 
 async function sendQuestion() {
@@ -2553,6 +2810,8 @@ async function sendQuestion() {
 
     const q = input.value.trim();
     if (!q || isRequesting) return;
+    const requestSession = studySessionKey();
+    const conversationAtRequest = currentConversationId;
 
     const isMobileMode = isMobileInputDevice();
 
@@ -2610,11 +2869,14 @@ async function sendQuestion() {
 
         const result = await res.json();
         byId(loadingId)?.remove();
+        if (requestSession !== studySessionKey() || currentConversationId !== conversationAtRequest) return;
 
         let answer = "";
+        let savedPlanId = null;
         if (result.code === 200) {
             if (result.data && typeof result.data === "object") {
                 answer = result.data.answer || "暂无相关回答，可简化问题重试";
+                if (token && !isAdminMode && result.data.planId) savedPlanId = String(result.data.planId);
                 if (token && !isAdminMode && result.data.conversationId) {
                     const isFirstBackendConversationId = !currentConversationId;
                     currentConversationId = result.data.conversationId;
@@ -2627,13 +2889,17 @@ async function sendQuestion() {
             answer = result.msg || "请求失败，请重试";
         }
 
-        appendAiMessage(answer);
+        if (requestSession !== studySessionKey()) return;
+        if (result.code === 200 && token && !isAdminMode && result.data?.conversationId &&
+            currentConversationId !== result.data.conversationId) return;
+        appendAiMessage(answer, savedPlanId);
         currentConversation.push({ role: "assistant", content: String(answer) });
         if (token) await loadUserHistory();
     } 
     catch (err) {
         clearTimeout(timer);
         byId(loadingId)?.remove();
+        if (requestSession !== studySessionKey()) return;
 
         const msg = err.name === "AbortError"
             ? "请求超时，请稍后重试"
@@ -2889,13 +3155,12 @@ async function doLogin() {
         conversations = [];
         currentConversation = [];
         currentConversationId = "";
+        resetStudyState();
+        createNewChat(false);
 
         hideLoginModal();
-        await loadUserProfile(false);
-        initUserStatus();
-        updateGreeting();
-        await loadUserHistory();
-        showToast("登录成功");
+        await checkTokenValid();
+        if (token) showToast("登录成功");
     } catch (err) {
         console.error("登录请求失败：", err);
         byId("login-err").textContent = "网络异常或服务未响应，请重试";
@@ -2936,9 +3201,7 @@ async function doRegister() {
 }
 
 function logout() {
-    studyCurrentPlanId = null;
-    studyCurrentPlan = null;
-    studyGenerationConversationId = null;
+    resetStudyState();
     clearUserInfo();
     conversations = [];
     currentConversation = [];
@@ -3195,11 +3458,15 @@ async function loadUserHistory() {
         return;
     }
 
+    const session = studySessionKey();
+    const requestToken = token;
+
     try {
-        const res = await API.fetch(`/conversation/list?token=${encodeURIComponent(token)}`);
+        const res = await API.fetch(`/conversation/list?token=${encodeURIComponent(requestToken)}`);
         if (!res.ok) throw new Error(`历史记录接口响应失败：${res.status}`);
 
         const result = await res.json();
+        if (session !== studySessionKey()) return;
 
         if (result.code === 200 && Array.isArray(result.data)) {
             const rawConversations = result.data.map(item => ({
@@ -3209,7 +3476,9 @@ async function loadUserHistory() {
                 messages: []
             }));
 
-            conversations = await filterEmptyNewConversations(rawConversations);
+            const visible = await filterEmptyNewConversations(rawConversations, requestToken, session);
+            if (session !== studySessionKey()) return;
+            conversations = visible;
         } else {
             conversations = [];
             console.error("读取历史记录失败：", result.msg);
@@ -3217,12 +3486,13 @@ async function loadUserHistory() {
 
         renderHistoryList();
     } catch (err) {
-        console.error("读取历史记录失败：", err);
+        if (session === studySessionKey()) console.error("读取历史记录失败：", err);
     }
 }
 
-async function filterEmptyNewConversations(list) {
+async function filterEmptyNewConversations(list, requestToken = token, session = studySessionKey()) {
     const checkedList = await Promise.all(list.map(async item => {
+        if (session !== studySessionKey()) return null;
         const title = String(item.title || "").trim();
 
         if (title !== "新对话") return item;
@@ -3231,7 +3501,7 @@ async function filterEmptyNewConversations(list) {
 
         try {
             const res = await API.fetch(
-                `/conversation/messages?token=${encodeURIComponent(token)}&conversationId=${encodeURIComponent(item.conversationId)}`
+                `/conversation/messages?token=${encodeURIComponent(requestToken)}&conversationId=${encodeURIComponent(item.conversationId)}`
             );
 
             if (!res.ok) return item;
@@ -3263,14 +3533,17 @@ async function openConversation(index) {
 
     const data = conversations[index];
     if (!data || !data.conversationId) return;
+    const session = studySessionKey();
+    const requestToken = token;
 
     try {
         const res = await API.fetch(
-            `/conversation/messages?token=${encodeURIComponent(token)}&conversationId=${encodeURIComponent(data.conversationId)}`
+            `/conversation/messages?token=${encodeURIComponent(requestToken)}&conversationId=${encodeURIComponent(data.conversationId)}`
         );
         if (!res.ok) throw new Error(`历史详情接口响应失败：${res.status}`);
 
         const result = await res.json();
+        if (session !== studySessionKey()) return;
         if (result.code !== 200 || !Array.isArray(result.data)) {
             alert(result.msg || "读取历史对话失败");
             return;
@@ -3305,6 +3578,7 @@ async function openConversation(index) {
         renderHistoryList();
         scrollChatToBottom();
     } catch (err) {
+        if (session !== studySessionKey()) return;
         console.error("拉取对话档案失败：", err);
         alert("读取历史对话失败，请稍后重试");
     }
@@ -3755,7 +4029,7 @@ function setupScrollReveal() {
         node.querySelectorAll?.(selector).forEach(item => observer.unobserve(item));
     }
 
-    ["history-list", "study-list", "study-tasks"].forEach(id => {
+    ["history-list", "study-list", "study-tasks", "study-today-list"].forEach(id => {
         const container = byId(id);
         if (!container) return;
         watch(container);
