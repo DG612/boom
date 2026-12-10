@@ -2789,9 +2789,13 @@ function materialError(error) {
     if (error?.status === 404 || error?.code === 404) return "资料不存在或当前账号无权访问。";
     if (error?.code === "API_TIMEOUT") return "请求超时，请稍后重试。";
     if (error?.code === "API_NETWORK_ERROR") return "无法连接后端服务，请检查网络。";
-    const message = String(error?.safeMessage || "操作失败，请稍后重试。");
+    const message = String(error?.safeMessage || "");
     if (/100.?000|100000|文本.*过长|字符.*上限/.test(message)) return "可提取文本超过 100,000 字符，请缩短文档后重试。";
     if (/OCR|扫描.*PDF|文字层/.test(message)) return "这份 PDF 没有可提取的文字层，暂不支持 OCR。";
+    if ((error?.status === 400 || error?.code === 400) && !message) {
+        return "文件不符合导入要求，请检查格式、大小及可提取文本长度（最多 100,000 字符）。";
+    }
+    if (!message) return "操作失败，请稍后重试。";
     return /Exception|StackTrace|SQLException|\bat\s+\w+[.(]|\n/i.test(message)
         ? "后端处理失败，请稍后重试。" : message.slice(0, 180);
 }
@@ -2807,10 +2811,12 @@ async function materialRequest(method, path, params = {}, form = null) {
             method, ...(form ? { body: form } : {}), timeoutMs: form ? 90000 : 30000
         });
         const result = await response.json();
-        if (result?.code !== 200) throw { code: result?.code, safeMessage: result?.msg };
+        if (result?.code !== 200) throw { code: result?.code, safeMessage: result?.msg || result?.message };
         return result.data;
     } catch (error) {
-        if (error?.status && error?.data?.msg) error.safeMessage = error.data.msg;
+        if (error?.status && (error?.data?.msg || error?.data?.message)) {
+            error.safeMessage = error.data.msg || error.data.message;
+        }
         throw error;
     }
 }
@@ -2895,7 +2901,6 @@ function materialFileChanged() {
 function materialForm(file) {
     const form = new FormData();
     form.append("file", file);
-    form.append("token", token);
     form.append("isGlobal", String(materialScope === "global"));
     if (materialScope === "conversation") form.append("conversationId", currentConversationId);
     return form;
@@ -3044,7 +3049,7 @@ async function searchMaterial(event) {
     byId("material-results").textContent = "正在检索原文片段…";
     try {
         const data = await materialRequest("GET", "/file/knowledge/search", {
-            keyword, isGlobal: materialScope === "global",
+            keyword, limit: 100, isGlobal: materialScope === "global",
             ...(materialScope === "conversation" ? { conversationId: currentConversationId } : {})
         });
         if (view !== materialViewKey() || keyword !== byId("material-keyword")?.value.trim()) return;
@@ -3300,7 +3305,8 @@ async function sendQuestion() {
     scrollChatToBottom();
 
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), isAdminMode ? 45000 : 20000);
+    const requestTimeoutMs = 60000;
+    const timer = setTimeout(() => ctrl.abort(), requestTimeoutMs);
 
     let agentMeta = null;
     try {
@@ -3313,7 +3319,7 @@ async function sendQuestion() {
 
         const res = await API.fetch(`/question/ask?${params.toString()}`, {
             signal: ctrl.signal,
-            timeoutMs: isAdminMode ? 45000 : 20000,
+            timeoutMs: requestTimeoutMs,
             method: "GET",
             headers: { "Accept": "application/json" }
         });
