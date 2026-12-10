@@ -483,6 +483,7 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
 }
 .option-btn:hover{background:var(--hover);border-color:var(--focus-ring)}
 .option-btn.active{background:var(--active);border-color:var(--focus-ring);color:var(--text-strong)}
+.chat-container:not(.start-mode) .input-wrapper.is-compact:has(#admin-btn:not(.admin-hidden)) #question-input{padding-left:310px}
 #send-btn{
     position:absolute;right:12px;bottom:12px;height:36px;
     padding:0 20px;border:none;border-radius:18px;
@@ -534,6 +535,34 @@ body.light-theme .sidebar-user-menu-item:hover{background:var(--soft-2)}
     padding:8px 14px;border:1px solid var(--border);border-radius:11px;
     background:var(--soft);color:var(--text-strong);font:inherit;font-size:13px}
 .study-chat-link:hover{background:var(--hover)}
+.agent-meta{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 0;font-size:12px;color:var(--muted)}
+.agent-meta span{padding:4px 9px;border:1px solid var(--border);border-radius:999px;background:var(--soft)}
+.agent-meta .agent-partial{color:#935d12}.agent-meta .agent-failed{color:var(--danger)}
+.material-page{flex:1;display:none;justify-content:center;align-items:center;padding:24px;background:var(--bg);color:var(--text)}
+.material-card{width:min(94%,1000px);height:min(82vh,760px);overflow:auto;padding:24px;background:var(--card);border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow)}
+.material-head,.material-toolbar,.material-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.material-head{padding-bottom:16px;border-bottom:1px solid var(--border)}
+.material-head h2{font-size:22px;color:var(--text-strong)}
+.material-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}
+.material-btn{min-height:40px;padding:8px 14px;border:1px solid var(--border);border-radius:11px;background:var(--soft);color:var(--text);font:inherit;cursor:pointer}
+.material-btn:hover:not(:disabled){background:var(--hover)}.material-btn:focus-visible{outline:2px solid var(--text-strong);outline-offset:2px}
+.material-btn[aria-selected="true"],.material-btn.primary{background:var(--send-bg);color:var(--send-text)}
+.material-btn:disabled{opacity:.55;cursor:not-allowed}
+.material-panel{border:1px solid var(--border);border-radius:16px;background:var(--soft);padding:18px;margin:14px 0}
+.material-panel h3{font-size:16px;margin-bottom:8px;color:var(--text-strong)}
+.material-muted{font-size:13px;color:var(--muted);line-height:1.6}.material-warning{color:#935d12}.material-error{color:var(--danger)}
+.material-field{display:flex;flex-direction:column;gap:6px;flex:1;min-width:190px;font-size:13px;color:var(--muted)}
+.material-field input,.material-field select{min-height:40px;width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:inherit}
+.material-drop{display:block;padding:24px;border:1px dashed var(--border);border-radius:14px;text-align:center;cursor:pointer;background:var(--card)}
+.material-drop.dragging{border-color:var(--text-strong);background:var(--hover)}
+.material-drop input{display:block;margin:10px auto 0;max-width:100%}
+.material-item{padding:14px 0;border-top:1px solid var(--border)}.material-item:first-child{border-top:0}
+.material-item h4{font-size:15px;color:var(--text-strong);overflow-wrap:anywhere}.material-item p{margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.material-preview{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
+.material-chunk details{margin-top:8px}.material-chunk summary{cursor:pointer;color:var(--text-strong)}
+body.dark-theme .material-warning,body.dark-theme .agent-meta .agent-partial{color:#e5b663}
+@media(max-width:600px){.material-page{padding:10px}.material-card{width:100%;height:calc(100dvh - 84px);padding:16px}.material-btn{min-height:44px}
+    #course-material-btn{display:none}.chat-container:not(.start-mode) .input-wrapper.is-compact:has(#admin-btn:not(.admin-hidden)) #question-input{padding-left:210px}}
 .study-task.completed{opacity:.72}.study-task.completed h3{text-decoration:line-through}
 .study-badge{display:inline-block;padding:3px 8px;border-radius:99px;background:var(--active);font-size:12px}
 @media(max-width:600px){.study-page{padding:10px}.study-card{width:100%;height:calc(100dvh - 84px);padding:16px}.study-grid{grid-template-columns:1fr}}
@@ -1262,6 +1291,41 @@ button,.history-record{touch-action:manipulation;-webkit-tap-highlight-color:tra
         </div>
     </section>
 
+    <section id="material-page" class="material-page" aria-label="课程资料管理">
+        <div class="material-card">
+            <div class="material-head"><div><h2>课程资料</h2><p class="material-muted">管理当前对话资料与个人知识库</p></div>
+                <button class="material-btn" type="button" onclick="showChatView()">返回对话</button></div>
+            <div class="material-tabs" role="tablist" aria-label="资料范围">
+                <button class="material-btn" type="button" role="tab" id="material-tab-conversation" aria-selected="true" onclick="setMaterialScope('conversation')">当前对话</button>
+                <button class="material-btn" type="button" role="tab" id="material-tab-global" aria-selected="false" onclick="setMaterialScope('global')">个人知识库</button>
+            </div>
+            <p id="material-scope-tip" class="material-muted"></p>
+            <div id="material-notice" role="status" aria-live="polite" class="material-muted"></div>
+            <div id="material-recovery" class="material-panel" hidden>
+                <h3>向量索引需要恢复</h3><p id="material-recovery-message" class="material-warning"></p>
+                <button id="material-recover-btn" class="material-btn" type="button" onclick="recoverMaterialIndex()">恢复索引</button>
+            </div>
+            <div class="material-panel"><h3>上传资料</h3>
+                <label id="material-drop" class="material-drop">选择或拖入 TXT、PDF、DOCX、XLSX 文件（最大 20 MB）
+                    <input id="material-file" type="file" accept=".txt,.pdf,.docx,.xlsx" onchange="materialFileChanged()"></label>
+                <p id="material-file-info" class="material-muted">尚未选择文件</p>
+                <div class="material-actions"><button id="material-parse-btn" class="material-btn" type="button" onclick="parseMaterial()">解析预览</button>
+                    <button id="material-upload-btn" class="material-btn primary" type="button" onclick="uploadMaterial()">确认上传</button></div>
+                <div id="material-preview" class="material-preview material-panel" hidden></div>
+            </div>
+            <div class="material-panel"><div class="material-toolbar"><h3>已上传文件</h3>
+                    <button class="material-btn" type="button" onclick="loadMaterialFiles()">刷新列表</button></div>
+                <div id="material-files" class="material-muted">尚未加载</div></div>
+            <div class="material-panel"><h3>原文片段检索</h3>
+                <form id="material-search-form" class="material-toolbar" onsubmit="searchMaterial(event)">
+                    <label class="material-field">关键词<input id="material-keyword" type="search" maxlength="100" placeholder="输入课程内容关键词"></label>
+                    <button id="material-search-btn" class="material-btn" type="submit">检索</button></form>
+                <div id="material-results" class="material-muted">输入关键词后检索原文片段</div>
+                <button id="material-more-btn" class="material-btn" type="button" onclick="showMoreMaterialResults()" hidden>显示更多</button>
+            </div>
+        </div>
+    </section>
+
     <div id="greeting" class="greeting-text"></div>
 
     <div class="input-area">
@@ -1276,6 +1340,7 @@ button,.history-record{touch-action:manipulation;-webkit-tap-highlight-color:tra
             <div class="option-buttons">
                 <button type="button" class="option-btn" id="deep-btn" onclick="toggleDeepSearch()">深度思考</button>
                 <button type="button" class="option-btn admin-hidden" id="admin-btn" onclick="toggleAdminMode()">管理员模式</button>
+                <button type="button" class="option-btn" id="course-material-btn" onclick="openMaterialPage()">课程资料</button>
             </div>
             <button id="send-btn" onclick="sendQuestion()">发送</button>
         </div>
@@ -2037,6 +2102,12 @@ function renderSidebarUserMenu() {
         openStudyPage();
     }));
 
+    menu.appendChild(createMenuButton("课程资料", "sidebar-user-menu-item", (e) => {
+        e.stopPropagation();
+        closeUserMenu();
+        openMaterialPage();
+    }));
+
     menu.appendChild(createMenuButton("设置", "sidebar-user-menu-item", (e) => {
         e.stopPropagation();
         closeUserMenu();
@@ -2106,7 +2177,7 @@ function closeUserMenu() {
 }
 
 function hideAuxiliaryPages() {
-    ["profile-page", "settings-page", "study-page"].forEach(id => {
+    ["profile-page", "settings-page", "study-page", "material-page"].forEach(id => {
         const page = byId(id);
         if (page) page.style.display = "none";
     });
@@ -2177,6 +2248,7 @@ let studyGenerationBusy = false;
 const studyBusyTasks = new Set();
 
 function resetStudyState() {
+    resetMaterialState();
     studyCurrentPlanId = null;
     studyCurrentPlan = null;
     studyGenerationConversationId = null;
@@ -2332,7 +2404,7 @@ async function generateStudyPlan() {
             answer.textContent = typeof data === "string" ? data : (data.answer || result.msg || "");
             answer.hidden = !answer.textContent;
         }
-        const agentId = response.headers.get("X-Agent-Id");
+        const agentId = agentDisplayName(response.headers.get("X-Agent-Id"));
         if (data.planId) {
             studyNotice(`计划生成完成${agentId ? ` · ${agentId}` : ""}，已创建 ${data.generatedTaskCount ?? "若干"} 项任务。`);
             prompt.value = "";
@@ -2694,6 +2766,348 @@ function setupStudyTaskActions() {
 }
 
 
+const MATERIAL_MAX_BYTES = 20 * 1024 * 1024;
+const MATERIAL_TYPES = new Set(["txt", "pdf", "docx", "xlsx"]);
+let materialScope = "conversation";
+let materialBusy = false;
+let materialResults = [];
+let materialShown = 0;
+
+function materialViewKey() {
+    return `${studySessionKey()}:${materialScope}:${materialScope === "global" ? "" : currentConversationId}`;
+}
+
+function materialNotice(message, kind = "") {
+    const el = byId("material-notice");
+    if (!el) return;
+    el.textContent = message;
+    el.className = `material-muted ${kind === "error" ? "material-error" : kind === "warning" ? "material-warning" : ""}`;
+}
+
+function materialError(error) {
+    if (error?.status === 401 || error?.code === 401) return "登录已失效，请重新登录。";
+    if (error?.status === 404 || error?.code === 404) return "资料不存在或当前账号无权访问。";
+    if (error?.code === "API_TIMEOUT") return "请求超时，请稍后重试。";
+    if (error?.code === "API_NETWORK_ERROR") return "无法连接后端服务，请检查网络。";
+    const message = String(error?.safeMessage || "操作失败，请稍后重试。");
+    if (/100.?000|100000|文本.*过长|字符.*上限/.test(message)) return "可提取文本超过 100,000 字符，请缩短文档后重试。";
+    if (/OCR|扫描.*PDF|文字层/.test(message)) return "这份 PDF 没有可提取的文字层，暂不支持 OCR。";
+    return /Exception|StackTrace|SQLException|\bat\s+\w+[.(]|\n/i.test(message)
+        ? "后端处理失败，请稍后重试。" : message.slice(0, 180);
+}
+
+async function materialRequest(method, path, params = {}, form = null) {
+    if (!token) throw { code: 401 };
+    const query = new URLSearchParams({ token });
+    Object.entries(params).forEach(([name, value]) => {
+        if (value !== undefined && value !== null && value !== "") query.set(name, String(value));
+    });
+    try {
+        const response = await API.fetch(`${path}?${query}`, {
+            method, ...(form ? { body: form } : {}), timeoutMs: form ? 90000 : 30000
+        });
+        const result = await response.json();
+        if (result?.code !== 200) throw { code: result?.code, safeMessage: result?.msg };
+        return result.data;
+    } catch (error) {
+        if (error?.status && error?.data?.msg) error.safeMessage = error.data.msg;
+        throw error;
+    }
+}
+
+function materialScopeText() {
+    return materialScope === "global"
+        ? "个人知识库：可在你的不同对话中使用，其他账号不可见。"
+        : currentConversationId
+            ? "当前对话：资料仅属于这段对话，切换对话后会显示对应资料。"
+            : "当前尚无对话。请先发送一条消息建立对话，再上传当前对话资料。";
+}
+
+function resetMaterialState() {
+    materialBusy = false;
+    ["material-parse-btn", "material-upload-btn", "material-recover-btn"].forEach(id => {
+        const button = byId(id);
+        if (button) button.disabled = false;
+    });
+    materialResults = [];
+    materialShown = 0;
+    ["material-files", "material-results", "material-preview"].forEach(id => {
+        const el = byId(id);
+        if (el) el.textContent = "";
+    });
+    const file = byId("material-file");
+    if (file) file.value = "";
+    const preview = byId("material-preview");
+    if (preview) preview.hidden = true;
+    const recovery = byId("material-recovery");
+    if (recovery) recovery.hidden = true;
+    const more = byId("material-more-btn");
+    if (more) more.hidden = true;
+    materialNotice("");
+    materialFileChanged();
+}
+
+function openMaterialPage() {
+    if (!token) { showLoginModal(); return; }
+    openAuxiliaryPage("material-page", "课程资料");
+    setMaterialScope(materialScope);
+}
+
+function setMaterialScope(scope) {
+    if (materialBusy) return;
+    materialScope = scope === "global" ? "global" : "conversation";
+    ["conversation", "global"].forEach(name =>
+        byId(`material-tab-${name}`)?.setAttribute("aria-selected", String(materialScope === name)));
+    const tip = byId("material-scope-tip");
+    if (tip) tip.textContent = materialScopeText();
+    const results = byId("material-results");
+    if (results) results.textContent = "输入关键词后检索原文片段";
+    materialResults = [];
+    materialShown = 0;
+    const more = byId("material-more-btn");
+    if (more) more.hidden = true;
+    const preview = byId("material-preview");
+    if (preview) { preview.hidden = true; preview.textContent = ""; }
+    materialNotice("");
+    if (token) loadMaterialFiles();
+}
+
+function selectedMaterialFile() {
+    const file = byId("material-file")?.files?.[0];
+    if (!file) throw { safeMessage: "请先选择文件。" };
+    const extension = file.name.split(".").pop().toLowerCase();
+    if (!MATERIAL_TYPES.has(extension)) throw { safeMessage: "仅支持 TXT、PDF、DOCX、XLSX 文件。" };
+    if (file.size > MATERIAL_MAX_BYTES) throw { safeMessage: "文件超过 20 MB，请选择更小的文件。" };
+    if (materialScope === "conversation" && !currentConversationId) {
+        throw { safeMessage: "请先发送一条消息建立对话，再上传当前对话资料。" };
+    }
+    return file;
+}
+
+function materialFileChanged() {
+    const file = byId("material-file")?.files?.[0];
+    const info = byId("material-file-info");
+    if (info) info.textContent = file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB` : "尚未选择文件";
+    const preview = byId("material-preview");
+    if (preview) { preview.hidden = true; preview.textContent = ""; }
+}
+
+function materialForm(file) {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("token", token);
+    form.append("isGlobal", String(materialScope === "global"));
+    if (materialScope === "conversation") form.append("conversationId", currentConversationId);
+    return form;
+}
+
+function showMaterialRecovery(message) {
+    const panel = byId("material-recovery");
+    if (panel) panel.hidden = false;
+    const text = byId("material-recovery-message");
+    if (text) text.textContent = message || "资料已保存，但向量索引暂不可用；关键词检索仍可使用。";
+}
+
+async function parseMaterial() {
+    if (materialBusy) return;
+    let file;
+    try { file = selectedMaterialFile(); }
+    catch (error) { materialNotice(materialError(error), "error"); return; }
+    const view = materialViewKey();
+    materialBusy = true;
+    byId("material-parse-btn").disabled = byId("material-upload-btn").disabled = true;
+    materialNotice("正在解析文件…");
+    try {
+        const data = await materialRequest("POST", "/file/parse", {}, materialForm(file));
+        if (view !== materialViewKey()) return;
+        const text = typeof data === "string" ? data :
+            data?.content ?? data?.text ?? data?.preview ?? data?.previewText ??
+            data?.previewContent ?? data?.parsedText ?? data?.extractedText ?? "";
+        const preview = byId("material-preview");
+        if (!String(text).trim() && file.name.toLowerCase().endsWith(".pdf")) {
+            throw { safeMessage: "这份 PDF 没有可提取的文字层，暂不支持 OCR。" };
+        }
+        preview.textContent = String(text).slice(0, 20000) || "解析完成，但没有可预览的文字。";
+        preview.hidden = false;
+        materialNotice("解析预览完成。预览最多显示 20,000 字符；正式上传会处理完整文档。");
+    } catch (error) { if (view === materialViewKey()) materialNotice(materialError(error), "error"); }
+    finally { materialBusy = false; byId("material-parse-btn").disabled = byId("material-upload-btn").disabled = false; }
+}
+
+async function uploadMaterial() {
+    if (materialBusy) return;
+    let file;
+    try { file = selectedMaterialFile(); }
+    catch (error) { materialNotice(materialError(error), "error"); return; }
+    const view = materialViewKey();
+    materialBusy = true;
+    byId("material-parse-btn").disabled = byId("material-upload-btn").disabled = true;
+    materialNotice("正在上传并导入资料…");
+    try {
+        const data = await materialRequest("POST", "/file/import", {}, materialForm(file));
+        if (view !== materialViewKey()) return;
+        const count = Number(data?.importedCount) || 0;
+        if (data?.ragIndexAvailable === false) {
+            materialNotice(`资料已保存，已导入 ${count} 个知识片段；向量检索暂不可用，关键词检索仍可使用。`, "warning");
+            showMaterialRecovery(data.ragIndexMessage);
+        } else if (!count && file.name.toLowerCase().endsWith(".pdf")) {
+            materialNotice("文件已保存，但未提取到知识片段；扫描 PDF 暂不支持 OCR。", "warning");
+        } else materialNotice(`上传成功，已导入 ${count} 个知识片段。`);
+        byId("material-file").value = "";
+        materialFileChanged();
+        await loadMaterialFiles();
+    } catch (error) { if (view === materialViewKey()) materialNotice(materialError(error), "error"); }
+    finally { materialBusy = false; byId("material-parse-btn").disabled = byId("material-upload-btn").disabled = false; }
+}
+
+function materialArray(data) {
+    return Array.isArray(data) ? data : Array.isArray(data?.records) ? data.records
+        : Array.isArray(data?.list) ? data.list : Array.isArray(data?.items) ? data.items
+        : Array.isArray(data?.files) ? data.files : Array.isArray(data?.results) ? data.results
+        : Array.isArray(data?.knowledge) ? data.knowledge : [];
+}
+
+async function loadMaterialFiles() {
+    const container = byId("material-files");
+    if (!container || !token) return;
+    const view = materialViewKey();
+    if (materialScope === "conversation" && !currentConversationId) {
+        container.textContent = "当前对话尚未建立。";
+        return;
+    }
+    container.textContent = "正在加载文件…";
+    const path = materialScope === "global" ? "/file/list/global" : "/file/list/conversation";
+    try {
+        const data = await materialRequest("GET", path,
+            materialScope === "global" ? {} : { conversationId: currentConversationId });
+        if (view !== materialViewKey()) return;
+        const files = materialArray(data);
+        container.innerHTML = files.length ? files.map(item => `<article class="material-item">
+            <h4>${escapeHtml(item.fileName || item.originalFileName || "未命名资料")}</h4>
+            <p class="material-muted">${materialScope === "global" ? "个人知识库" : "当前对话"} · ${escapeHtml(item.createdAt || item.uploadedAt || "")}</p>
+            <button class="material-btn" type="button" data-material-delete="${escapeHtml(String(item.fileId ?? item.id ?? ""))}"
+                ${item.fileId == null && item.id == null ? "disabled" : ""}>删除资料</button>
+        </article>`).join("") : "此范围暂无资料。";
+    } catch (error) { if (view === materialViewKey()) container.textContent = materialError(error); }
+}
+
+async function deleteMaterial(fileId, button) {
+    if (!fileId || materialBusy || !confirm("删除此文件及关联知识片段？此操作不可撤销。")) return;
+    const view = materialViewKey();
+    materialBusy = true;
+    button.disabled = true;
+    materialNotice("正在删除资料…");
+    try {
+        const data = await materialRequest("POST", "/file/delete", { fileId });
+        if (view !== materialViewKey()) return;
+        const count = Number(data?.deletedKnowledgeCount) || 0;
+        if (data?.ragIndexAvailable === false) {
+            materialNotice(`文件及 ${count} 个关联知识片段已删除；向量索引同步暂未完成。`, "warning");
+            showMaterialRecovery(data.message);
+        } else materialNotice(`删除成功，已清理 ${count} 个关联知识片段。`);
+        await loadMaterialFiles();
+        if (byId("material-keyword")?.value.trim()) await searchMaterial();
+    } catch (error) { if (view === materialViewKey()) materialNotice(materialError(error), "error"); }
+    finally { materialBusy = false; button.disabled = false; }
+}
+
+function materialRecordVisible(item) {
+    if (materialScope === "global") return !item.conversationId &&
+        (!item.scope || String(item.scope).toUpperCase() === "GLOBAL");
+    if (item.conversationId) return String(item.conversationId) === String(currentConversationId);
+    return !!item.scope && String(item.scope).toUpperCase() !== "GLOBAL";
+}
+
+function showMoreMaterialResults() {
+    const container = byId("material-results");
+    if (!container) return;
+    const next = materialResults.slice(materialShown, materialShown + 20);
+    container.insertAdjacentHTML("beforeend", next.map(item => `<article class="material-item material-chunk">
+        <h4>${escapeHtml(item.sourceFileName || "未知来源文件")}</h4>
+        <p class="material-muted">${escapeHtml(item.question || "原文片段")} · ${item.scope === "GLOBAL" || !item.conversationId ? "个人知识库" : "当前对话"}</p>
+        <details><summary>查看原文</summary><p>${escapeHtml(item.answer || "")}</p></details>
+    </article>`).join(""));
+    materialShown += next.length;
+    byId("material-more-btn").hidden = materialShown >= materialResults.length;
+}
+
+async function searchMaterial(event) {
+    event?.preventDefault();
+    const keyword = byId("material-keyword")?.value.trim();
+    if (!keyword || !token) { materialNotice("请输入检索关键词。", "error"); return; }
+    if (materialScope === "conversation" && !currentConversationId) {
+        materialNotice("请先建立对话。", "error"); return;
+    }
+    const view = materialViewKey();
+    const button = byId("material-search-btn");
+    button.disabled = true;
+    byId("material-results").textContent = "正在检索原文片段…";
+    try {
+        const data = await materialRequest("GET", "/file/knowledge/search", {
+            keyword, isGlobal: materialScope === "global",
+            ...(materialScope === "conversation" ? { conversationId: currentConversationId } : {})
+        });
+        if (view !== materialViewKey() || keyword !== byId("material-keyword")?.value.trim()) return;
+        materialResults = materialArray(data).filter(materialRecordVisible);
+        materialShown = 0;
+        byId("material-results").textContent = materialResults.length ? "" : "没有找到相关原文片段。";
+        byId("material-more-btn").hidden = true;
+        showMoreMaterialResults();
+    } catch (error) {
+        if (view === materialViewKey()) {
+            const message = materialError(error);
+            materialNotice(message, "error");
+            byId("material-results").textContent = message;
+        }
+    }
+    finally { button.disabled = false; }
+}
+
+async function recoverMaterialIndex() {
+    if (materialBusy || !token) return;
+    const view = materialViewKey();
+    const button = byId("material-recover-btn");
+    materialBusy = true;
+    button.disabled = true;
+    materialNotice("正在恢复向量索引…");
+    try {
+        const data = await materialRequest("POST", "/file/rag/recover");
+        if (view !== materialViewKey()) return;
+        if (data?.available === false) {
+            materialNotice("索引暂未恢复，关键词检索仍可使用。", "warning");
+            showMaterialRecovery(data.message);
+        } else {
+            byId("material-recovery").hidden = true;
+            materialNotice(`索引已恢复：${Number(data?.indexedCount) || 0} 个片段已建立索引。`);
+            await loadMaterialFiles();
+        }
+    } catch (error) { if (view === materialViewKey()) materialNotice(materialError(error), "error"); }
+    finally { materialBusy = false; button.disabled = false; }
+}
+
+function setupMaterialActions() {
+    byId("material-files")?.addEventListener("click", event => {
+        const button = event.target.closest("[data-material-delete]");
+        if (button) deleteMaterial(button.dataset.materialDelete, button);
+    });
+    const drop = byId("material-drop");
+    drop?.addEventListener("dragover", event => { event.preventDefault(); drop.classList.add("dragging"); });
+    drop?.addEventListener("dragleave", () => drop.classList.remove("dragging"));
+    drop?.addEventListener("drop", event => {
+        event.preventDefault();
+        drop.classList.remove("dragging");
+        const file = event.dataTransfer?.files?.[0];
+        if (!file) return;
+        const input = byId("material-file");
+        try {
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            input.files = transfer.files;
+            materialFileChanged();
+        } catch (_) { materialNotice("拖入文件不可用，请点击选择文件。", "error"); }
+    });
+}
+
 function showSettingsPanel(panelName) {
     $$(".settings-nav-btn").forEach(btn => {
         btn.classList.toggle("active", panelName === "theme" && btn.textContent.trim() === "设置主题");
@@ -2776,7 +3190,18 @@ function appendUserMessage(content) {
     `);
 }
 
-function appendAiMessage(answer, savedPlanId = null) {
+function agentDisplayName(id) {
+    return ({ "campus-info": "校园信息助手", "course-agent": "课程学习助手",
+        "study-planner": "学习规划助手", "multi-agent-collaboration": "多智能体协作" })[id] || "";
+}
+
+function agentResponseMeta(response, question) {
+    const status = response?.headers?.get("X-Agent-Status") || "";
+    return { label: agentDisplayName(response?.headers?.get("X-Agent-Id")),
+        status: ["SUCCESS", "PARTIAL_SUCCESS", "FAILED"].includes(status) ? status : "", question };
+}
+
+function appendAiMessage(answer, savedPlanId = null, agentMeta = null) {
     const chat = byId("chat-messages");
     if (!chat) return;
 
@@ -2796,6 +3221,34 @@ function appendAiMessage(answer, savedPlanId = null) {
         action.textContent = "查看已保存的学习计划";
         action.addEventListener("click", () => openStudyPlanDetail(savedPlanId));
         chat.lastElementChild?.querySelector(".bubble")?.appendChild(action);
+    }
+    if (agentMeta?.label || agentMeta?.status) {
+        const meta = document.createElement("div");
+        meta.className = "agent-meta";
+        const label = document.createElement("span");
+        label.textContent = agentMeta.label || "智能助手";
+        meta.appendChild(label);
+        if (agentMeta.status === "PARTIAL_SUCCESS" || agentMeta.status === "FAILED") {
+            const state = document.createElement("span");
+            state.className = agentMeta.status === "FAILED" ? "agent-failed" : "agent-partial";
+            state.textContent = agentMeta.status === "FAILED" ? "本次处理失败" : "部分任务未完成";
+            meta.appendChild(state);
+        }
+        if (agentMeta.status === "FAILED" && agentMeta.question) {
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "material-btn";
+            retry.textContent = "重试";
+            retry.addEventListener("click", () => {
+                const input = byId("question-input");
+                if (!input || isRequesting) return;
+                input.value = agentMeta.question;
+                handleQuestionInput();
+                sendQuestion();
+            });
+            meta.appendChild(retry);
+        }
+        chat.lastElementChild?.querySelector(".bubble")?.appendChild(meta);
     }
 }
 
@@ -2849,6 +3302,7 @@ async function sendQuestion() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), isAdminMode ? 45000 : 20000);
 
+    let agentMeta = null;
     try {
         const params = new URLSearchParams();
         params.set("question", q);
@@ -2864,6 +3318,8 @@ async function sendQuestion() {
             headers: { "Accept": "application/json" }
         });
 
+        agentMeta = agentResponseMeta(res, q);
+
         clearTimeout(timer);
         if (!res.ok) throw new Error(`请求失败：${res.status} ${res.statusText}`);
 
@@ -2873,7 +3329,8 @@ async function sendQuestion() {
 
         let answer = "";
         let savedPlanId = null;
-        if (result.code === 200) {
+        if (result.code !== 200) agentMeta.status = "FAILED";
+        if (result.code === 200 && agentMeta.status !== "FAILED") {
             if (result.data && typeof result.data === "object") {
                 answer = result.data.answer || "暂无相关回答，可简化问题重试";
                 if (token && !isAdminMode && result.data.planId) savedPlanId = String(result.data.planId);
@@ -2886,13 +3343,14 @@ async function sendQuestion() {
                 answer = result.data || "暂无相关回答，可简化问题重试";
             }
         } else {
-            answer = result.msg || "请求失败，请重试";
+            answer = agentMeta.status === "FAILED" ? "本次处理未完成，请稍后重试。"
+                : result.msg || "请求失败，请重试";
         }
 
         if (requestSession !== studySessionKey()) return;
         if (result.code === 200 && token && !isAdminMode && result.data?.conversationId &&
             currentConversationId !== result.data.conversationId) return;
-        appendAiMessage(answer, savedPlanId);
+        appendAiMessage(answer, savedPlanId, agentMeta);
         currentConversation.push({ role: "assistant", content: String(answer) });
         if (token) await loadUserHistory();
     } 
@@ -2901,11 +3359,10 @@ async function sendQuestion() {
         byId(loadingId)?.remove();
         if (requestSession !== studySessionKey()) return;
 
-        const msg = err.name === "AbortError"
-            ? "请求超时，请稍后重试"
-            : `请求失败：${err.message}`;
+        const msg = err.name === "AbortError" ? "请求超时，请稍后重试"
+            : "请求失败，请检查网络后重试。";
 
-        appendAiMessage(msg);
+        appendAiMessage(msg, null, { label: agentMeta?.label || "", status: "FAILED", question: q });
         console.error("发送问题失败：", err);
     } 
     finally {
@@ -3220,6 +3677,7 @@ function createNewChat(shouldReloadHistory = false) {
 
     currentConversation = [];
     currentConversationId = "";
+    resetMaterialState();
 
     const chatContainer = byId("chat-container");
     const chat = byId("chat-messages");
@@ -3563,6 +4021,7 @@ async function openConversation(index) {
         });
 
         currentConversationId = data.conversationId;
+        resetMaterialState();
 
         if (chatContainer) {
             chatContainer.classList.remove("start-mode");
@@ -4171,6 +4630,7 @@ function initPage() {
     setupEvents();
     setupScrollReveal();
     setupStudyTaskActions();
+    setupMaterialActions();
     initUserStatus();
     updateGreeting();
     renderHistoryList();
